@@ -68,4 +68,6 @@ async function buildHadith() {
 await fs.mkdir('data', { recursive: true });
 await buildQuran();
 await buildHadith();
+// HadeethEnc tidak punya nomor versi, jadi catat tanggal pengambilan data (WIB-agnostik, format YYYY-MM-DD, UTC)
+await fs.writeFile('data/meta.json', JSON.stringify({ hadithFetched: new Date().toISOString().slice(0, 10) }));
 console.log('Selesai. Atribusi: QuranEnc (quranenc.com) & HadeethEnc (hadeethenc.com).');
