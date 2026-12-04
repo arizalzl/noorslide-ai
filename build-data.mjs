@@ -1,7 +1,5 @@
 // Jalankan: node build-data.mjs   (Node 18+)
-// Prasyarat: unduh dari tanzil.net/download ke ./raw/ :
-//   quran-uthmani.txt   (teks Arab Uthmani, format text with pause marks OFF, "|" separator)
-//   id.indonesian.txt   (terjemahan Indonesia Kemenag)
+// Sumber: API quranenc.com (Al-Qur'an) dan hadeethenc.com (hadis).
 // Hasil: ./data/quran.json dan ./data/hadith.json
 import fs from 'node:fs/promises';
 
@@ -16,14 +14,24 @@ async function get(url, tries = 4) {
   }
   throw new Error('Gagal: ' + url);
 }
-const parse = t => t.split('\n').filter(l => /^\d+\|\d+\|/.test(l)).map(l => { const [s, a, ...x] = l.split('|'); return { s: +s, a: +a, t: x.join('|').trim() }; });
+const QURAN_API = 'https://quranenc.com/api/v1';
+const QURAN_KEY = 'indonesian_affairs';
 
 async function buildQuran() {
-  const ar = parse(await fs.readFile('raw/quran-uthmani.txt', 'utf8'));
-  const id = new Map(parse(await fs.readFile('raw/id.indonesian.txt', 'utf8')).map(v => [`${v.s}:${v.a}`, v.t]));
-  const out = ar.map(v => ({ s: v.s, a: v.a, n: SURAH[v.s - 1], ar: v.t, id: id.get(`${v.s}:${v.a}`) || '' }));
+  const list = await get(`${QURAN_API}/translations/list/id`);
+  const ver = (list.translations || []).find(t => t.key === QURAN_KEY)?.version;
+  if (!ver) throw new Error('Nomor versi terjemahan tidak ditemukan');
+  const out = [];
+  for (let s = 1; s <= 114; s++) {
+    const r = await get(`${QURAN_API}/translation/sura/${QURAN_KEY}/${s}`);
+    for (const v of r.result || []) {
+      out.push({ s: +v.sura, a: +v.aya, n: SURAH[s - 1], ar: v.arabic_text, id: v.translation, fn: v.footnotes || '', ver });
+    }
+    await sleep(150);
+  }
+  if (out.length !== 6236 || out.some(v => !v.ar || !v.id)) throw new Error('Data Quran tidak lengkap: ' + out.length);
   await fs.writeFile('data/quran.json', JSON.stringify(out));
-  console.log('Quran:', out.length, 'ayat');
+  console.log('Quran:', out.length, 'ayat, versi', ver);
 }
 
 async function pool(items, n, fn) {
@@ -59,4 +67,4 @@ async function buildHadith() {
 await fs.mkdir('data', { recursive: true });
 await buildQuran();
 await buildHadith();
-console.log('Selesai. Atribusi: Tanzil (tanzil.net) & HadeethEnc (hadeethenc.com).');
+console.log('Selesai. Atribusi: QuranEnc (quranenc.com) & HadeethEnc (hadeethenc.com).');

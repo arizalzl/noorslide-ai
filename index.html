@@ -612,6 +612,7 @@
   <!-- Footer -->
   <footer class="border-t border-[#DFD8C8] bg-[#EFE9DC]/70 py-4 px-4 text-center text-xs text-[#54685A]">
     NoorSlide AI — Islamic Carousel &amp; Caption Generator (Gemini Edition) • API Key Tersimpan Lokal di Perangkat • Cek ulang dalil ke sumber resmi sebelum dipublikasikan
+    <div class="mt-1">Teks Al-Qur'an &amp; terjemahan: <a class="underline" href="https://quranenc.com/id/browse/indonesian_affairs" target="_blank" rel="noopener">QuranEnc.com</a><span id="quranVer"></span> • Hadis: <a class="underline" href="https://hadeethenc.com" target="_blank" rel="noopener">HadeethEnc.com</a></div>
   </footer>
 
   <!-- COMPLETE APPLICATION SCRIPT -->
@@ -1144,7 +1145,7 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
    - Keluarkan HANYA JSON valid sesuai format yang diminta tanpa teks pembuka atau penutup di luar JSON.
 `;
 
-    // ===== RAG DALIL: teks Arab & terjemahan SELALU dari dataset (Tanzil + HadeethEnc), AI hanya memilih =====
+    // ===== RAG DALIL: teks Arab & terjemahan SELALU dari dataset (QuranEnc + HadeethEnc), AI hanya memilih =====
     const DALIL = { all: [], byKey: new Map(), ready: null };
     const STOP = new Set('yang dan dari untuk dengan pada dalam atau agar saya kita kami adalah akan juga bagaimana apa ini itu para oleh karena bagi tentang'.split(' '));
     const norm = s => (s || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ');
@@ -1154,7 +1155,7 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
       if (DALIL.ready) return DALIL.ready;
       const j = u => fetch(u).then(r => { if (!r.ok) throw new Error(`${u} tidak ditemukan. Jalankan build-data.mjs & buka lewat server (bukan file://).`); return r.json(); });
       DALIL.ready = Promise.all([j('data/quran.json'), j('data/hadith.json')]).then(([q, h]) => {
-        q.forEach(v => { const key = `q:${v.s}:${v.a}`; DALIL.all.push({ key, t: 'Q', ref: `QS. ${v.n}: ${v.a}`, ar: v.ar, tr: v.id, grade: '', ex: '', hay: norm(v.id) }); });
+        q.forEach(v => { const key = `q:${v.s}:${v.a}`; DALIL.all.push({ key, t: 'Q', ref: `QS. ${v.n}: ${v.a}`, ar: v.ar, tr: v.id, ver: v.ver, fn: v.fn || '', grade: '', ex: '', hay: norm(v.id) }); });
         h.forEach(v => { const key = `h:${v.id}`; DALIL.all.push({ key, t: 'H', ref: v.attr, ar: v.ar, tr: v.id_t, grade: v.grade, ex: v.ex || '', hay: norm(`${v.id_t} ${v.cat} ${v.ex}`) }); });
         DALIL.all.forEach(e => DALIL.byKey.set(e.key, e));
       }).catch(e => { DALIL.ready = null; throw e; });
@@ -1174,7 +1175,7 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
       return {
         id, key: e.key, dalilType: isQ ? "AL-QUR'AN" : 'HADITS',
         category: normalizeCategory(pick?.category || 'TASAWUF (AKHLAK)'),
-        authenticityStatus: isQ ? "Al-Qur'an (Tanzil)" : `${e.grade || 'Shahih'} (HadeethEnc)`,
+        authenticityStatus: isQ ? `Al-Qur'an (QuranEnc v${e.ver})` : `${e.grade || 'Shahih'} (HadeethEnc)`,
         hookTitle: (pick?.hookTitle || e.tr.slice(0, 60)).slice(0, 65),
         arabicText: e.ar, translation: e.tr, sourceRef: e.ref,
         topicPrompt: pick?.topicPrompt || e.tr.slice(0, 140), ...extra
@@ -1241,7 +1242,7 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
         const sub = document.getElementById('dailyMomentumSubtitle');
         if (sub) sub.textContent = `${h.gregorianFormatted} • ${h.formatted}`;
         renderDailyRecommendationsList();
-        showToast(`${items.length} rekomendasi dalil dimuat dari dataset Tanzil & HadeethEnc.`, 'success');
+        showToast(`${items.length} rekomendasi dalil dimuat dari dataset QuranEnc & HadeethEnc.`, 'success');
       } catch (err) {
         renderDailyRecommendationsError(err.message);
         showToast(err.message, 'error');
@@ -1446,7 +1447,7 @@ Format JSON wajib:
             translation: entry.tr,
             highlightPhrase: entry.tr.includes(result.dalil.highlightPhrase || '\u0000') ? result.dalil.highlightPhrase : '',
             sourceRef: entry.ref,
-            authenticityStatus: entry.t === 'Q' ? "Al-Qur'an (Tanzil)" : `${entry.grade || 'Shahih'} (HadeethEnc)`,
+            authenticityStatus: entry.t === 'Q' ? `Al-Qur'an (QuranEnc v${entry.ver})` : `${entry.grade || 'Shahih'} (HadeethEnc)`,
             intisariAmal: result.dalil.intisariAmal || ''
           },
           coverAlternatives: Array.isArray(result.coverAlternatives) ? result.coverAlternatives.slice(0, 3) : [],
@@ -4125,11 +4126,22 @@ try {(function () {
   const $ = id => document.getElementById(id);
   const PK = 'noorslide_preset_v1';
   const slug = s => s.kind === 'point' ? 'poin-' + (s.pointIndex + 1) : (s.kind === 'dalil' && s.part ? 'dalil-' + s.part : ({ cover: 'cover', dalil: 'dalil', recap: 'rangkuman', closing: 'penutup' }[s.kind] || 'slide'));
-  const packText = () => { const ex = appState.carouselData.extras || {}; return [$('captionOutputTextarea').value.trim(), ex.firstComment ? 'KOMENTAR PERTAMA:\n' + ex.firstComment : '', ex.altText ? 'ALT TEXT:\n' + ex.altText : ''].filter(Boolean).join('\n\n'); };
+  const quranEntry = () => { const d = appState.carouselData.dalil || {}; return DALIL.all.find(e => e.t === 'Q' && e.ref === d.sourceRef); };
+  const quranNote = () => { const e = quranEntry(); if (!e) return ''; return [e.ref + ' — sumber: QuranEnc.com, versi ' + e.ver, e.fn ? 'Catatan kaki:\n' + e.fn : ''].filter(Boolean).join('\n'); };
+  window.addEventListener('DOMContentLoaded', () => {
+    loadDalilData().then(() => {
+      const q = DALIL.all.find(e => e.t === 'Q'); if (q) $('quranVer').textContent = ' (versi ' + q.ver + ')';
+      const d = appState.carouselData.dalil, e = quranEntry();
+      // Draf lama: ganti teks sekaligus labelnya, agar label tidak menempel pada teks Tanzil
+      if (e && String(d.authenticityStatus).includes('Tanzil')) Object.assign(d, { arabicText: e.ar, translation: e.tr, highlightPhrase: e.tr.includes(d.highlightPhrase) ? d.highlightPhrase : '', authenticityStatus: "Al-Qur'an (QuranEnc v" + e.ver + ')' });
+      refreshAllCanvasAndEditors();
+    }).catch(() => {});
+  });
+  const packText = () => { const ex = appState.carouselData.extras || {}; return [$('captionOutputTextarea').value.trim(), quranNote(), ex.firstComment ? 'KOMENTAR PERTAMA:\n' + ex.firstComment : '', ex.altText ? 'ALT TEXT:\n' + ex.altText : ''].filter(Boolean).join('\n\n'); };
   async function shareAll() {
     const slides = buildSlideDescriptorList(), c = document.createElement('canvas'); c.width = 1080; c.height = 1350; const files = [];
     for (let i = 0; i < slides.length; i++) { renderSlideToCanvas(c, i); const blob = await new Promise(r => c.toBlob(r, 'image/png')); files.push(new File([blob], String(i + 1).padStart(2, '0') + '-' + slug(slides[i]) + '.png', { type: 'image/png' })); }
-    if (navigator.canShare && navigator.canShare({ files })) { try { await navigator.share({ files, text: $('captionOutputTextarea').value }); } catch (e) { if (e.name !== 'AbortError') showToast('Gagal membagikan: ' + e.message, 'error'); } }
+    if (navigator.canShare && navigator.canShare({ files })) { try { await navigator.share({ files, text: [$('captionOutputTextarea').value, quranNote()].filter(Boolean).join('\n\n') }); } catch (e) { if (e.name !== 'AbortError') showToast('Gagal membagikan: ' + e.message, 'error'); } }
     else showToast('Perangkat ini belum mendukung bagikan file. Gunakan tombol Download.', 'warning');
   }
   function savePreset() { try { localStorage.setItem(PK, JSON.stringify({ theme: appState.themeKey, user: appState.carouselData.username, dark: $('toggleDarkCover')?.checked, pb: $('togglePatternBreak')?.checked, tpl: $('selectStoryTemplate')?.value, pos: $('selectDalilPosition')?.value })); } catch (e) {} }
@@ -4148,6 +4160,8 @@ try {(function () {
   renderLiveSlideEditorFields = function () {
     _ed.apply(this, arguments);
     const slide = buildSlideDescriptorList()[appState.currentSlideIndex], box = $('liveEditorFields');
+    const note = slide && slide.kind === 'dalil' ? quranNote() : '';
+    if (note && box) box.insertAdjacentHTML('beforeend', '<div class="text-[11px] text-[#163020] bg-[#EFE9DC] rounded-xl px-3 py-2 whitespace-pre-line">' + escapeHtml(note) + '</div>');
     if (slide && slide.kind === 'dalil' && box) { const q = encodeURIComponent(appState.carouselData.dalil.sourceRef || ''); box.insertAdjacentHTML('beforeend', '<div class="text-[11px] text-[#5B4A14] bg-[#FFF8E6] border border-[#E3D3A0] rounded-xl px-3 py-2">🔎 Cek dalil: <a class="underline font-bold" target="_blank" rel="noopener" href="https://quran.com/search?query=' + q + '">Quran.com</a> • <a class="underline font-bold" target="_blank" rel="noopener" href="https://sunnah.com/search?q=' + q + '">Sunnah.com</a></div>'); }
   };
   window.addEventListener('DOMContentLoaded', () => {
