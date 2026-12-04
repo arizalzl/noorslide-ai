@@ -230,7 +230,7 @@
                 <h2 class="font-playfair text-lg font-bold">5 Rekomendasi Dalil Hari Ini (AI)</h2>
               </div>
               <p id="dailyMomentumSubtitle" class="text-xs text-[#C7D3CC] mt-0.5">
-                1 Momentum Hijriah Hari Ini + 4 Refleksi Kehidupan Sehari-hari (Shahih &amp; Terverifikasi)
+                1 Momentum Hijriah Hari Ini + 4 Refleksi Kehidupan Sehari-hari (Shahih/Hasan &amp; Terverifikasi)
               </p>
             </div>
             <button
@@ -255,7 +255,7 @@
                   Aktifkan Mesin Rekomendasi AI
                 </h3>
                 <p class="text-xs sm:text-sm text-[#4A5D50] max-w-md mx-auto mt-1.5 leading-relaxed">
-                  Masukkan API Key (Gemini/Claude) di kolom atas, lalu klik tombol muat rekomendasi untuk mengambil <strong>1 Momentum Hijriah hari ini</strong> dan <strong>4 Dalil Kehidupan Sehari-hari</strong> yang bersumber dari Al-Qur'an &amp; Hadits Shahih.
+                  Masukkan API Key (Gemini/Claude) di kolom atas, lalu klik tombol muat rekomendasi untuk mengambil <strong>1 Momentum Hijriah hari ini</strong> dan <strong>4 Dalil Kehidupan Sehari-hari</strong> yang bersumber dari Al-Qur'an &amp; Hadits Shahih/Hasan.
                 </p>
               </div>
             </div>
@@ -270,7 +270,7 @@
                 <span>🔍 Pencarian Dalil Kehidupan Sehari-hari (AI)</span>
               </h2>
               <p class="text-xs text-[#54685A] mt-0.5">
-                Temukan 4 ayat Al-Qur'an atau Hadits Shahih sesuai tema masalah atau kebutuhan konten Anda.
+                Temukan 4 ayat Al-Qur'an atau Hadits Shahih/Hasan sesuai tema masalah atau kebutuhan konten Anda.
               </p>
             </div>
           </div>
@@ -328,7 +328,7 @@
               </p>
             </div>
             <span class="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-emerald-900/10 text-[#163020] border border-[#163020]/20">
-              ✓ Validasi Mushaf &amp; Shahih
+              ✓ Validasi Mushaf &amp; Derajat
             </span>
           </div>
 
@@ -351,13 +351,13 @@
                 id="inputUnifiedDalil"
                 rows="5"
                 required
-                placeholder="Tempelkan (paste) ayat Al-Qur'an, Hadits Shahih (teks Arab, terjemahan, atau nama surat/perawi), maupun ide dakwah di sini... Contoh: QS. Ar-Ra'd: 28 — (Yaitu) orang-orang yang beriman dan hati mereka menjadi tenteram dengan mengingat Allah..."
+                placeholder="Tempelkan (paste) ayat Al-Qur'an, Hadits Shahih/Hasan (teks Arab, terjemahan, atau nama surat/perawi), maupun ide dakwah di sini... Contoh: QS. Ar-Ra'd: 28 — (Yaitu) orang-orang yang beriman dan hati mereka menjadi tenteram dengan mengingat Allah..."
                 class="w-full rounded-2xl bg-[#F7F3EB] border border-[#D4CCB8] px-4 py-3 text-sm text-[#163020] leading-relaxed focus:outline-none focus:border-[#A38A48] focus:bg-white transition"
               >QS. Ar-Ra'd: 28
 الَّذِينَ آمَنُوا وَتَطْمَئِنُّ قُلُوبُهُم بِذِكْرِ اللَّهِ ۗ أَلَا بِذِكْرِ اللَّهِ تَطْمَئِنُّ الْقُلُوبُ
 "(Yaitu) orang-orang yang beriman dan hati mereka menjadi tenteram dengan mengingat Allah. Ingatlah, hanya dengan mengingat Allah hati menjadi tenteram."</textarea>
               <p class="text-[11px] text-[#66786C] mt-1.5">
-                AI otomatis mendeteksi jenis dalil (Al-Qur'an / Hadits Shahih), melengkapi teks Arab Mushaf Utsmani &amp; rujukan sumber, serta merangkai alur carousel.
+                AI otomatis mendeteksi jenis dalil (Al-Qur'an / Hadits Shahih/Hasan), melengkapi teks Arab Mushaf Utsmani &amp; rujukan sumber, serta merangkai alur carousel.
               </p>
             </div>
 
@@ -1132,9 +1132,9 @@
     const STRICT_SCHOLARLY_GUARDRAILS = `
 ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
 1. KESHALIHAN HADITS:
-   - HANYA pilih Hadits SHAHIH (prioritaskan Shahih Al-Bukhari dan Shahih Muslim, atau riwayat yang disepakati shahih oleh ulama hadits dengan mencantumkan perawi dan nomor hadits yang akurat, misalnya: "HR. Bukhari no. 1", "HR. Muslim no. 2664", "HR. Tirmidzi no. 2516 (Shahih)").
+   - HANYA pilih hadits berderajat SHAHIH atau HASAN (termasuk li ghairihi) sebagaimana tercantum pada data kandidat yang diberikan; jangan menilai, menaikkan, atau mengubah derajat sendiri. Prioritaskan Shahih Al-Bukhari dan Shahih Muslim, atau riwayat yang disepakati ulama hadits, dengan mencantumkan perawi dan nomor hadits yang akurat, misalnya: "HR. Bukhari no. 1", "HR. Muslim no. 2664", "HR. Tirmidzi no. 2516").
    - DILARANG KERAS menggunakan hadits dhaif (lemah), maudhu' (palsu), hadits tanpa sanad jelas, atau perkataan bijak/pepatah Arab yang sering disalahpahami sebagai hadits.
-   - Wajib isi field "authenticityStatus" dengan "Shahih" atau "Hasan Shahih" untuk hadits.
+   - Jangan mengarang derajat hadits. Status akhir ditetapkan otomatis oleh sistem dari data sumber; bila field "authenticityStatus" tetap diminta, salin derajat yang tertera pada data kandidat, dan jika tidak tertera tulis "Derajat tidak tercantum".
 2. AKURASI MUTLAK AYAT AL-QUR'AN:
    - Tulis teks Arab Al-Qur'an 100% akurat sesuai Mushaf Utsmani lengkap dengan harakat (tashkeel) yang benar.
    - DILARANG mengubah satu huruf atau harakat pun, DILARANG mengarang teks Arab, dan DILARANG menggabungkan potongan ayat dari surat yang berbeda menjadi satu.
@@ -1167,12 +1167,16 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
       return clean ? 'HR. ' + clean : 'HR.';
     }
 
+    const GRADE_LABEL = { 'sahih': 'Shahih', 'hasan': 'Hasan', 'hasan-sahih': 'Hasan Shahih', 'sahih-lighairih': 'Shahih li ghairihi', 'hasan-lighairih': 'Hasan li ghairihi' };
+    const gradeLabel = e => (e.gradeKey && GRADE_LABEL[e.gradeKey]) || e.grade || 'Derajat tidak tercantum';
+    const gradeBadgeClass = k => /^sahih/.test(k || '') ? 'bg-emerald-50 text-emerald-800 border border-emerald-300' : /hasan/.test(k || '') ? 'bg-sky-50 text-sky-800 border border-sky-300' : 'bg-amber-50 text-amber-800 border border-amber-300';
+
     function loadDalilData() {
       if (DALIL.ready) return DALIL.ready;
       const j = u => fetch(u).then(r => { if (!r.ok) throw new Error(`${u} tidak ditemukan. Jalankan build-data.mjs & buka lewat server (bukan file://).`); return r.json(); });
       DALIL.ready = Promise.all([j('data/quran.json'), j('data/hadith.json')]).then(([q, h]) => {
         q.forEach(v => { const key = `q:${v.s}:${v.a}`; DALIL.all.push({ key, t: 'Q', ref: `QS. ${v.n}: ${v.a}`, ar: v.ar, tr: v.id, ver: v.ver, fn: v.fn || '', grade: '', ex: '', hay: norm(v.id) }); });
-        h.forEach(v => { const key = `h:${v.id}`; DALIL.all.push({ key, t: 'H', ref: hadithSource(v), ar: v.ar, tr: v.id_t, grade: v.grade, ex: v.ex || '', hay: norm(`${v.id_t} ${v.cat} ${v.ex}`) }); });
+        h.forEach(v => { const key = `h:${v.id}`; DALIL.all.push({ key, t: 'H', ref: hadithSource(v), ar: v.ar, tr: v.id_t, grade: v.grade, gradeKey: v.gradeKey || '', ex: v.ex || '', hay: norm(`${v.id_t} ${v.cat} ${v.ex}`) }); });
         DALIL.all.forEach(e => DALIL.byKey.set(e.key, e));
       }).catch(e => { DALIL.ready = null; throw e; });
       return DALIL.ready;
@@ -1189,9 +1193,9 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
     function entryToItem(e, pick, id, extra = {}) {
       const isQ = e.t === 'Q';
       return {
-        id, key: e.key, dalilType: isQ ? "AL-QUR'AN" : 'HADITS',
+        id, key: e.key, gradeKey: isQ ? '' : (e.gradeKey || ''), dalilType: isQ ? "AL-QUR'AN" : 'HADITS',
         category: normalizeCategory(pick?.category || 'TASAWUF (AKHLAK)'),
-        authenticityStatus: isQ ? `Al-Qur'an (QuranEnc v${e.ver})` : `${e.grade || 'Shahih'} (HadeethEnc)`,
+        authenticityStatus: isQ ? `Al-Qur'an (QuranEnc v${e.ver})` : `${gradeLabel(e)} (HadeethEnc)`,
         hookTitle: (pick?.hookTitle || e.tr.slice(0, 60)).slice(0, 65),
         arabicText: e.ar, translation: e.tr, sourceRef: e.ref,
         topicPrompt: pick?.topicPrompt || e.tr.slice(0, 140), ...extra
@@ -1420,7 +1424,7 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
         return;
       }
 
-      const systemPrompt = `Anda adalah desainer narasi dakwah visual kelas dunia untuk Instagram Carousel 4:5 (high-retention storytelling) dan ahli verifikasi Al-Qur'an & Hadits Shahih.
+      const systemPrompt = `Anda adalah desainer narasi dakwah visual kelas dunia untuk Instagram Carousel 4:5 (high-retention storytelling) dan ahli verifikasi Al-Qur'an & Hadits Shahih/Hasan.
 ${STRICT_SCHOLARLY_GUARDRAILS}
 ATURAN KEHATI-HATIAN DALIL (PRIORITAS TERTINGGI, MENGALAHKAN ATURAN GAYA LAIN):
 - Seluruh poin slide, caption, rangkuman, dan intisari amal HANYA boleh bersandar pada teks terjemahan dan penjelasan dari kandidat terpilih. Dilarang menambah hukum, fatwa, hukuman, pahala/ganjaran (termasuk angka), kisah, sebab turun, atau tafsir yang tidak tertulis di sana.
@@ -1546,7 +1550,7 @@ Format JSON wajib:
             fullText: dalilView.full,
             highlightPhrase: dalilView.tr.includes(result.dalil.highlightPhrase || '\u0000') ? result.dalil.highlightPhrase : '',
             sourceRef: entry.ref,
-            authenticityStatus: entry.t === 'Q' ? `Al-Qur'an (QuranEnc v${entry.ver})` : `${entry.grade || 'Shahih'} (HadeethEnc)`,
+            authenticityStatus: entry.t === 'Q' ? `Al-Qur'an (QuranEnc v${entry.ver})` : `${gradeLabel(entry)} (HadeethEnc)`,
             intisariAmal: result.dalil.intisariAmal || ''
           },
           coverAlternatives: Array.isArray(result.coverAlternatives) ? result.coverAlternatives.slice(0, 3) : [],
@@ -1700,8 +1704,8 @@ Format JSON wajib:
             <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-[#163020]/10 text-[#163020] border border-[#163020]/20">
               ${escapeHtml(item.category)}
             </span>
-            <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-300">
-              ⚠ Cek ke sumber • ${escapeHtml(item.authenticityStatus || 'Shahih')}
+            <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold ${gradeBadgeClass(item.gradeKey)}">
+              ⚠ Cek ke sumber • ${escapeHtml(item.authenticityStatus || 'Derajat tidak tercantum')}
             </span>
           </div>
 
