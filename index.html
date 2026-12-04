@@ -1151,12 +1151,28 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
     const norm = s => (s || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ');
     const toks = s => norm(s).split(/\s+/).filter(w => w.length > 2 && !STOP.has(w));
 
+    // Rujukan hadis ringkas: "HR. Bukhari & Muslim". Prioritas: attribution (perawi sebenarnya), lalu daftar pustaka `reference` sebagai cadangan.
+    const HADITH_BOOKS = [
+      ['Bukhari', /bukhari|بخاري/i], ['Muslim', /muslim|مسلم/i], ['Abu Dawud', /abu\s*da[uw]u?d|أبي داود|أبو داود/i],
+      ['Tirmidzi', /tirmi?dz?i|turmudzi|ترمذي/i], ["Nasa'i", /nasa'?i|nasai|نسائي/i], ['Ibnu Majah', /ibnu\s*majah|ibn\s*majah|ابن ماجه/i],
+      ['Ahmad', /ahmad|أحمد/i], ['Malik', /malik|موطأ|مالك/i], ['Ad-Darimi', /darimi|دارمي/i]
+    ];
+    function hadithSource(v) {
+      const pick = txt => HADITH_BOOKS.filter(([, re]) => re.test(txt)).map(([n]) => n);
+      const attr = v.attr || '';
+      let names = /muttafaq|متفق/i.test(attr) ? ['Bukhari', 'Muslim'] : pick(attr);
+      if (!names.length) names = pick((v.ref || '').replace(/رياض الصالحين|نزهة المتقين|بهجة الناظرين|كنوز رياض الصالحين/g, ''));
+      if (names.length) return 'HR. ' + names.join(' & ');
+      const clean = attr.replace(/hadis\s+riwayat|diriwayatkan\s+oleh|hr\.?|muttafaq\s*['’`]?alaih/gi, '').trim();
+      return clean ? 'HR. ' + clean : 'HR.';
+    }
+
     function loadDalilData() {
       if (DALIL.ready) return DALIL.ready;
       const j = u => fetch(u).then(r => { if (!r.ok) throw new Error(`${u} tidak ditemukan. Jalankan build-data.mjs & buka lewat server (bukan file://).`); return r.json(); });
       DALIL.ready = Promise.all([j('data/quran.json'), j('data/hadith.json')]).then(([q, h]) => {
         q.forEach(v => { const key = `q:${v.s}:${v.a}`; DALIL.all.push({ key, t: 'Q', ref: `QS. ${v.n}: ${v.a}`, ar: v.ar, tr: v.id, ver: v.ver, fn: v.fn || '', grade: '', ex: '', hay: norm(v.id) }); });
-        h.forEach(v => { const key = `h:${v.id}`; DALIL.all.push({ key, t: 'H', ref: (v.ref || v.attr || ''), ar: v.ar, tr: v.id_t, grade: v.grade, ex: v.ex || '', hay: norm(`${v.id_t} ${v.cat} ${v.ex}`) }); });
+        h.forEach(v => { const key = `h:${v.id}`; DALIL.all.push({ key, t: 'H', ref: hadithSource(v), ar: v.ar, tr: v.id_t, grade: v.grade, ex: v.ex || '', hay: norm(`${v.id_t} ${v.cat} ${v.ex}`) }); });
         DALIL.all.forEach(e => DALIL.byKey.set(e.key, e));
       }).catch(e => { DALIL.ready = null; throw e; });
       return DALIL.ready;
