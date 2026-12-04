@@ -1279,6 +1279,17 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
     /**
      * Generates full High-Retention Carousel Slides & Captions from the Single Unified Input
      */
+    function resolveDalilCandidates(input) {
+      const pin = appState.pinnedDalil;
+      if (pin && pin.text === input && DALIL.byKey.has(pin.key)) return [DALIL.byKey.get(pin.key)];
+      const flat = x => x.toLowerCase().replace(/[^a-z0-9]/g, '');
+      let m = input.match(/(?:QS\.?|Q\.S\.?|surah|surat)[^\d\n]{0,30}?(\d{1,3})\s*:\s*(\d{1,3})/i);
+      if (m && DALIL.byKey.has(`q:${m[1]}:${m[2]}`)) return [DALIL.byKey.get(`q:${m[1]}:${m[2]}`)];
+      m = input.match(/(?:QS\.?|Q\.S\.?|surah|surat)\s*([A-Za-z'’\- ]{3,25}?)\s*[:,]?\s*(?:ayat\s*)?(\d{1,3})/i);
+      if (m) { const k = 'qs' + flat(m[1]) + m[2]; const e = DALIL.all.find(x => x.t === 'Q' && flat(x.ref) === k); if (e) return [e]; }
+      return searchLocal(input, 4);
+    }
+
     async function generateFullCarouselWithAI() {
       if (!appState.apiKey.trim()) {
         showToast('Masukkan & aktifkan API Key (Gemini atau Claude) di bagian atas untuk membuat carousel dengan AI.', 'warning');
@@ -1301,10 +1312,21 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
       btn.disabled = true;
       btn.innerHTML = `<span class="w-4 h-4 border-2 border-[#F2D16B] border-t-transparent rounded-full animate-spin"></span><span>Meracik Slide &amp; Verifikasi Dalil (AI)...</span>`;
 
+      let cands = [];
+      try {
+        await loadDalilData();
+        cands = resolveDalilCandidates(unifiedInput);
+        if (!cands.length) throw new Error('Dalil tidak ditemukan di dataset. Cantumkan rujukan (contoh "QS. Al-Baqarah: 255") atau kata kunci topik yang lebih jelas.');
+      } catch (err) {
+        showToast(err.message, 'error');
+        appState.isGeneratingCarousel = false; btn.disabled = false; btn.innerHTML = originalBtnHtml;
+        return;
+      }
+
       const systemPrompt = `Anda adalah desainer narasi dakwah visual kelas dunia untuk Instagram Carousel 4:5 (high-retention storytelling) dan ahli verifikasi Al-Qur'an & Hadits Shahih.
 ${STRICT_SCHOLARLY_GUARDRAILS}
 ATURAN PENULISAN SLIDE & CAPTION BERRETENSI TINGGI:
-- Pengguna menempelkan teks mentah dalam satu kolom (bisa berupa potongan ayat Al-Qur'an, teks Hadits, terjemahan, nomor surat/perawi, atau gagasan dakwah). Tugas Anda mengekstrak dalil utamanya, melengkapi teks Arab Mushaf Utsmani / Hadits Shahih berharakat lengkap beserta sumber rujukan resminya, dan mengelompokkannya ke cabang ilmu Islam ("TASAWUF (AKHLAK)", "TAUHID (AKIDAH)", atau "FIQIH").
+- Pengguna menempelkan teks mentah dalam satu kolom (bisa berupa potongan ayat Al-Qur'an, teks Hadits, terjemahan, nomor surat/perawi, atau gagasan dakwah). Tugas Anda memilih SATU dalil dari daftar KANDIDAT DATASET yang paling sesuai dengan materi (kembalikan key-nya sebagai "dalilKey"; teks Arab, terjemahan & rujukan diambil otomatis dari dataset, JANGAN menulis atau mengubahnya), lalu mengelompokkannya ke cabang ilmu Islam ("TASAWUF (AKHLAK)", "TAUHID (AKIDAH)", atau "FIQIH").
 - Cover title: Kuat, menyentuh emosi atau paradoks lembut (curiosity gap), maksimal 7-9 kata. Pilih 1-2 kata kunci terpenting sebagai "highlightKeyword" (persis ada di dalam "title").
 - Sub-hook cover: 2 kalimat ringkas yang menyentuh perasaan pembaca.
 - Poin 1 (Slide 2) wajib berfungsi sebagai "Hook Kedua" yang menyambung langsung ketegangan emosi dari judul Cover.
@@ -1317,7 +1339,7 @@ ATURAN PENULISAN SLIDE & CAPTION BERRETENSI TINGGI:
   * "microExplanation": 1 kalimat refleksi/langkah amal padat (maks 10 kata) agar ruang kosong slide tetap lega.
   * "curiosityBridge": Kalimat jembatan penasaran sangat singkat (maks 5 kata) TANPA tanda panah di akhir teks (contoh: "Lalu mengapa dzikir kuncinya?").
 - Slide Dalil:
-  * Tampilkan dalil UTUH berharakat lengkap beserta terjemahannya. Jika terjemahan lebih dari 35 kata, aplikasi otomatis memecahnya menjadi dua slide (Arab lalu terjemah) sehingga TIDAK perlu dipotong. Hanya jika dalil lebih dari ±70 kata, ambil POTONGAN INTI paling relevan tanpa mengubah makna dan taruh teks lengkapnya sebagai rujukan di akhir caption storytelling.
+  * Dalil ditampilkan UTUH dari dataset. Jika terjemahan lebih dari 35 kata, aplikasi otomatis memecahnya menjadi dua slide (Arab lalu terjemah) sehingga TIDAK perlu dipotong. Hanya jika dalil lebih dari ±70 kata, ambil POTONGAN INTI paling relevan tanpa mengubah makna dan taruh teks lengkapnya sebagai rujukan di akhir caption storytelling.
   * "highlightPhrase": Pilih 1 frasa kunci (3-6 kata) yang PERSIS ada di dalam "translation" untuk disorot warna emas.
   * "intisariAmal": 1 kalimat langkah amal nyata yang bisa langsung dilakukan pembaca.
 - Poin terakhir WAJIB menuntaskan pertanyaan/ketegangan pada judul Cover (tutup open-loop).
@@ -1337,6 +1359,9 @@ ATURAN PENULISAN SLIDE & CAPTION BERRETENSI TINGGI:
 """
 ${unifiedInput}
 """
+
+KANDIDAT DATASET (pilih satu key persis; ${GUARD}):
+${candText(cands)}
 
 Susun menjadi konten lengkap Instagram Carousel Islami dengan jumlah poin pembahasan TEPAT ${pointCount} poin (array "points" berisi ${pointCount} objek). ${getTemplateInstruction()} ${pointCount > 3 ? 'Karena poin lebih dari 3: setiap poin wajib membawa sudut baru tanpa mengulang, dan diakhiri celah rasa penasaran menuju poin berikutnya.' : ''}
 
@@ -1360,12 +1385,8 @@ Format JSON wajib:
     }
   ],
   "dalil": {
-    "type": "AL-QUR'AN atau HADITS",
-    "arabicText": "...",
-    "translation": "...",
-    "highlightPhrase": "...",
-    "sourceRef": "...",
-    "authenticityStatus": "Shahih atau Al-Qur'an Terverifikasi",
+    "dalilKey": "key persis dari kandidat",
+    "highlightPhrase": "frasa 3-6 kata PERSIS ada di terjemahan kandidat terpilih",
     "intisariAmal": "..."
   },
   "coverAlternatives": [{"title":"...","highlightKeyword":"..."},{"title":"...","highlightKeyword":"..."},{"title":"...","highlightKeyword":"..."}],
@@ -1389,7 +1410,8 @@ Format JSON wajib:
           throw new Error('Format output carousel dari AI tidak lengkap.');
         }
 
-        const resolvedDalilType = (result.dalil.type || '').toUpperCase().includes('QUR') ? "AL-QUR'AN" : 'HADITS';
+        const entry = cands.find(e => e.key === result.dalil.dalilKey) || cands[0];
+        const resolvedDalilType = entry.t === 'Q' ? "AL-QUR'AN" : 'HADITS';
 
         appState.carouselData = {
           username: username.startsWith('@') ? username : `@${username}`,
@@ -1413,11 +1435,11 @@ Format JSON wajib:
           }),
           dalil: {
             type: resolvedDalilType,
-            arabicText: result.dalil.arabicText || '',
-            translation: result.dalil.translation || '',
-            highlightPhrase: result.dalil.highlightPhrase || '',
-            sourceRef: result.dalil.sourceRef || '',
-            authenticityStatus: result.dalil.authenticityStatus || (resolvedDalilType === "AL-QUR'AN" ? "Al-Qur'an Terverifikasi" : 'Shahih'),
+            arabicText: entry.ar,
+            translation: entry.tr,
+            highlightPhrase: entry.tr.includes(result.dalil.highlightPhrase || '\u0000') ? result.dalil.highlightPhrase : '',
+            sourceRef: entry.ref,
+            authenticityStatus: entry.t === 'Q' ? "Al-Qur'an (Tanzil)" : `${entry.grade || 'Shahih'} (HadeethEnc)`,
             intisariAmal: result.dalil.intisariAmal || ''
           },
           coverAlternatives: Array.isArray(result.coverAlternatives) ? result.coverAlternatives.slice(0, 3) : [],
@@ -1630,6 +1652,7 @@ Format JSON wajib:
 
       const unifiedBox = document.getElementById('inputUnifiedDalil');
       unifiedBox.value = unifiedText;
+      appState.pinnedDalil = item.key ? { key: item.key, text: unifiedText } : null;
 
       if (autoGenerate) {
         generateFullCarouselWithAI();
