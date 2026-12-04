@@ -1154,8 +1154,8 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
       if (DALIL.ready) return DALIL.ready;
       const j = u => fetch(u).then(r => { if (!r.ok) throw new Error(`${u} tidak ditemukan. Jalankan build-data.mjs & buka lewat server (bukan file://).`); return r.json(); });
       DALIL.ready = Promise.all([j('data/quran.json'), j('data/hadith.json')]).then(([q, h]) => {
-        q.forEach(v => { const key = `q:${v.s}:${v.a}`; DALIL.all.push({ key, t: 'Q', ref: `QS. ${v.n}: ${v.a}`, ar: v.ar, tr: v.id, grade: '', hay: norm(v.id) }); });
-        h.forEach(v => { const key = `h:${v.id}`; DALIL.all.push({ key, t: 'H', ref: v.attr, ar: v.ar, tr: v.id_t, grade: v.grade, hay: norm(`${v.id_t} ${v.cat} ${v.ex}`) }); });
+        q.forEach(v => { const key = `q:${v.s}:${v.a}`; DALIL.all.push({ key, t: 'Q', ref: `QS. ${v.n}: ${v.a}`, ar: v.ar, tr: v.id, grade: '', ex: '', hay: norm(v.id) }); });
+        h.forEach(v => { const key = `h:${v.id}`; DALIL.all.push({ key, t: 'H', ref: v.attr, ar: v.ar, tr: v.id_t, grade: v.grade, ex: v.ex || '', hay: norm(`${v.id_t} ${v.cat} ${v.ex}`) }); });
         DALIL.all.forEach(e => DALIL.byKey.set(e.key, e));
       }).catch(e => { DALIL.ready = null; throw e; });
       return DALIL.ready;
@@ -1325,6 +1325,12 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
 
       const systemPrompt = `Anda adalah desainer narasi dakwah visual kelas dunia untuk Instagram Carousel 4:5 (high-retention storytelling) dan ahli verifikasi Al-Qur'an & Hadits Shahih.
 ${STRICT_SCHOLARLY_GUARDRAILS}
+ATURAN KEHATI-HATIAN DALIL (PRIORITAS TERTINGGI, MENGALAHKAN ATURAN GAYA LAIN):
+- Seluruh poin slide, caption, rangkuman, dan intisari amal HANYA boleh bersandar pada teks terjemahan dan penjelasan dari kandidat terpilih. Dilarang menambah hukum, fatwa, hukuman, pahala/ganjaran (termasuk angka), kisah, sebab turun, atau tafsir yang tidak tertulis di sana.
+- Dilarang memakai kata kepastian atau penghukuman (mis. "pasti", "dijamin", "wajib", "haram", "kafir", "sesat", "bid'ah", "masuk surga/neraka") kecuali kata itu memang tertulis pada teks kandidat.
+- Gunakan bahasa yang menjaga batas: "hadits ini mengajarkan...", "di antara pelajarannya...", "kita diajak untuk...", bukan "Allah pasti akan...".
+- Fokus pada refleksi dan langkah amal umum yang ringan. Jangan menetapkan hukum fikih atau menjawab persoalan khilafiyah; jika topik menyentuh hukum, arahkan pembaca bertanya kepada ustadz/ulama.
+- Setiap poin WAJIB memuat "basis": kutipan 3-10 kata yang PERSIS diambil dari terjemahan/penjelasan kandidat terpilih yang mendasari poin itu.
 ATURAN PENULISAN SLIDE & CAPTION BERRETENSI TINGGI:
 - Pengguna menempelkan teks mentah dalam satu kolom (bisa berupa potongan ayat Al-Qur'an, teks Hadits, terjemahan, nomor surat/perawi, atau gagasan dakwah). Tugas Anda memilih SATU dalil dari daftar KANDIDAT DATASET yang paling sesuai dengan materi (kembalikan key-nya sebagai "dalilKey"; teks Arab, terjemahan & rujukan diambil otomatis dari dataset, JANGAN menulis atau mengubahnya), lalu mengelompokkannya ke cabang ilmu Islam ("TASAWUF (AKHLAK)", "TAUHID (AKIDAH)", atau "FIQIH").
 - Cover title: Kuat, menyentuh emosi atau paradoks lembut (curiosity gap), maksimal 7-9 kata. Pilih 1-2 kata kunci terpenting sebagai "highlightKeyword" (persis ada di dalam "title").
@@ -1360,8 +1366,7 @@ ATURAN PENULISAN SLIDE & CAPTION BERRETENSI TINGGI:
 ${unifiedInput}
 """
 
-KANDIDAT DATASET (pilih satu key persis; ${GUARD}):
-${candText(cands)}
+KANDIDAT DATASET (pilih satu key persis; ${GUARD}):\n${cands.map(e => `[${e.key}] ${e.t === 'Q' ? 'Ayat' : 'Hadits'} ${e.ref}\nTerjemahan: ${e.tr.slice(0, 700)}${e.ex ? `\nPenjelasan (HadeethEnc): ${e.ex.slice(0, 900)}` : ''}`).join('\n\n')}
 
 Susun menjadi konten lengkap Instagram Carousel Islami dengan jumlah poin pembahasan TEPAT ${pointCount} poin (array "points" berisi ${pointCount} objek). ${getTemplateInstruction()} ${pointCount > 3 ? 'Karena poin lebih dari 3: setiap poin wajib membawa sudut baru tanpa mengulang, dan diakhiri celah rasa penasaran menuju poin berikutnya.' : ''}
 
@@ -1377,6 +1382,7 @@ Format JSON wajib:
   "points": [
     {
       "arcLabel": "AKAR MASALAH atau TITIK BALIK atau LANGKAH NYATA",
+      "basis": "kutipan persis dari terjemahan/penjelasan kandidat",
       "title": "...",
       "highlightKeyword": "...",
       "body": "...",
@@ -1430,6 +1436,7 @@ Format JSON wajib:
               highlightKeyword: p.highlightKeyword || '',
               body: p.body || '',
               microExplanation: p.microExplanation || '',
+              basis: String(p.basis || ''),
               curiosityBridge: String(p.curiosityBridge || 'Geser untuk melanjutkan').replace(/\s*[→➔➜]+\s*$/g, '').trim()
             };
           }),
@@ -1475,6 +1482,28 @@ Format JSON wajib:
               .replace(/\b(Instagram|IG|TikTok|Facebook|Threads|Pinterest|LinkedIn|YouTube)\s+/gi, '')
               .replace(/\s{2,}/g, ' ').replace(/\s+([.,])/g, '$1').trim();
           }
+        } catch (e) {}
+        try {
+          const cd = appState.carouselData;
+          const src = new Set(toks(`${entry.tr} ${entry.ex}`));
+          const warns = [];
+          cd.points.forEach((p, i) => {
+            const bt = toks(p.basis);
+            const ok = bt.length >= 2 && bt.filter(w => src.has(w)).length / bt.length >= 0.6;
+            p.basisOk = ok;
+            if (!ok) warns.push(`Poin ${i + 1}: dasar kutipan tidak cocok dengan teks dalil/penjelasan, periksa kembali.`);
+          });
+          const risky = /\b(wajib|haram|pasti|dijamin|fatwa|kafir|sesat|bid['’]?ah|murtad|masuk surga|masuk neraka)\b|pahala[^.]{0,30}\d+|\d+\s*(kali lipat|pahala)/gi;
+          const allText = [cd.cover.title, cd.cover.subHook, ...cd.points.flatMap(p => [p.title, p.body, p.microExplanation]), cd.dalil.intisariAmal, ...cd.recap, cd.captions.storytelling, cd.captions.ringkas].join('\n');
+          const srcText = `${entry.tr} ${entry.ex}`.toLowerCase();
+          const hits = [...new Set((allText.match(risky) || []).map(x => x.toLowerCase()).filter(x => !srcText.includes(x)))];
+          if (hits.length) warns.push(`Kata berisiko tidak ada di teks dalil: ${hits.join(', ')}. Periksa/ubah di caption & slide.`);
+          cd.warnings = warns;
+          let box = document.getElementById('dalilWarnings');
+          if (!box) { box = document.createElement('div'); box.id = 'dalilWarnings'; box.className = 'mt-2 p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-[11px] text-amber-900 leading-relaxed'; document.getElementById('captionOutputTextarea').insertAdjacentElement('beforebegin', box); }
+          box.classList.toggle('hidden', !warns.length);
+          box.innerHTML = warns.length ? `<strong>⚠ Periksa sebelum publikasi:</strong><ul class="list-disc pl-4 mt-1">${warns.map(w => `<li>${escapeHtml(w)}</li>`).join('')}</ul>` : '';
+          if (warns.length) showToast(`${warns.length} peringatan kehati-hatian dalil, lihat di atas caption.`, 'warning');
         } catch (e) {}
         appState.currentSlideIndex = 0;
         refreshAllCanvasAndEditors();
@@ -4337,7 +4366,7 @@ try {(function () {
               'anthropic-version': '2023-06-01',
               'anthropic-dangerous-direct-browser-access': 'true'
             },
-            body: JSON.stringify({ model, max_tokens: 8192, system: sys, messages: [{ role: 'user', content: userPrompt }] })
+            body: JSON.stringify({ model, max_tokens: 8192, temperature: 0.2, system: sys, messages: [{ role: 'user', content: userPrompt }] })
           });
 
           if (response.ok) {

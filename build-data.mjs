@@ -48,7 +48,7 @@ async function buildHadith() {
     const [d, a] = await Promise.all([get(`${API}/hadeeths/one/?language=id&id=${id}`), get(`${API}/hadeeths/one/?language=ar&id=${id}`)]);
     // Simpan hanya yang derajatnya shahih/hasan (cek derajat Arab)
     if (!/صحيح|حسن/.test(a.grade || '')) return;
-    out.push({ id: +id, ar: a.hadeeth, id_t: d.hadeeth, attr: d.attribution || '', grade: d.grade || '', cat: cats.get(id), ex: (d.explanation || '').slice(0, 400) });
+    out.push({ id: +id, ar: a.hadeeth, id_t: d.hadeeth, attr: d.attribution || '', grade: d.grade || '', cat: cats.get(id), ex: (d.explanation || '').slice(0, 1500) });
     if (out.length % 100 === 0) console.log('Hadis terambil:', out.length);
   });
   out.sort((x, y) => x.id - y.id);
