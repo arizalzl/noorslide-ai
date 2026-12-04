@@ -1144,148 +1144,136 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
    - Keluarkan HANYA JSON valid sesuai format yang diminta tanpa teks pembuka atau penutup di luar JSON.
 `;
 
-    async function fetchDailyFiveRecommendations() {
-      if (!appState.apiKey.trim()) {
-        showToast('Masukkan & aktifkan API Key (Gemini atau Claude) terlebih dahulu untuk memuat rekomendasi AI.', 'warning');
-        return;
-      }
-      if (appState.isLoadingDaily) return;
+    // ===== RAG DALIL: teks Arab & terjemahan SELALU dari dataset (Tanzil + HadeethEnc), AI hanya memilih =====
+    const DALIL = { all: [], byKey: new Map(), ready: null };
+    const STOP = new Set('yang dan dari untuk dengan pada dalam atau agar saya kita kami adalah akan juga bagaimana apa ini itu para oleh karena bagi tentang'.split(' '));
+    const norm = s => (s || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ');
+    const toks = s => norm(s).split(/\s+/).filter(w => w.length > 2 && !STOP.has(w));
 
+    function loadDalilData() {
+      if (DALIL.ready) return DALIL.ready;
+      const j = u => fetch(u).then(r => { if (!r.ok) throw new Error(`${u} tidak ditemukan. Jalankan build-data.mjs & buka lewat server (bukan file://).`); return r.json(); });
+      DALIL.ready = Promise.all([j('data/quran.json'), j('data/hadith.json')]).then(([q, h]) => {
+        q.forEach(v => { const key = `q:${v.s}:${v.a}`; DALIL.all.push({ key, t: 'Q', ref: `QS. ${v.n}: ${v.a}`, ar: v.ar, tr: v.id, grade: '', hay: norm(v.id) }); });
+        h.forEach(v => { const key = `h:${v.id}`; DALIL.all.push({ key, t: 'H', ref: v.attr, ar: v.ar, tr: v.id_t, grade: v.grade, hay: norm(`${v.id_t} ${v.cat} ${v.ex}`) }); });
+        DALIL.all.forEach(e => DALIL.byKey.set(e.key, e));
+      }).catch(e => { DALIL.ready = null; throw e; });
+      return DALIL.ready;
+    }
+
+    function searchLocal(query, perType = 8) {
+      const qt = toks(query);
+      const score = e => qt.reduce((s, w) => s + (e.hay.split(w).length - 1), 0);
+      const res = { Q: [], H: [] };
+      for (const e of DALIL.all) { const s = score(e); if (s > 0) res[e.t].push([s, e]); }
+      return ['Q', 'H'].flatMap(k => res[k].sort((a, b) => b[0] - a[0]).slice(0, perType).map(x => x[1]));
+    }
+
+    function entryToItem(e, pick, id, extra = {}) {
+      const isQ = e.t === 'Q';
+      return {
+        id, key: e.key, dalilType: isQ ? "AL-QUR'AN" : 'HADITS',
+        category: normalizeCategory(pick?.category || 'TASAWUF (AKHLAK)'),
+        authenticityStatus: isQ ? "Al-Qur'an (Tanzil)" : `${e.grade || 'Shahih'} (HadeethEnc)`,
+        hookTitle: (pick?.hookTitle || e.tr.slice(0, 60)).slice(0, 65),
+        arabicText: e.ar, translation: e.tr, sourceRef: e.ref,
+        topicPrompt: pick?.topicPrompt || e.tr.slice(0, 140), ...extra
+      };
+    }
+
+    const candText = list => list.map(e => `[${e.key}] ${e.t === 'Q' ? 'Ayat' : 'Hadits'} ${e.ref}: ${e.tr.slice(0, 200)}`).join('\n');
+    const GUARD = 'Anda HANYA boleh memilih dari daftar kandidat. Jangan menulis ulang, mengarang, atau mengubah teks Arab/terjemahan/rujukan. Kembalikan key persis seperti pada daftar.';
+
+    async function expandQuery(q) {
+      if (!appState.apiKey.trim()) return q;
+      try {
+        const r = await callGeminiWithFallback({ systemPrompt: 'Anda asisten pencarian dalil berbahasa Indonesia.', userPrompt: `Topik: "${q}". Berikan 8-12 kata kunci Indonesia (sinonim & kata terkait yang mungkin muncul di terjemahan ayat/hadits) dalam JSON: {"keywords":["..."]}`, task: 'Memperluas kata kunci' });
+        return `${q} ${(r.keywords || []).join(' ')}`;
+      } catch { return q; }
+    }
+
+    async function pickByAI(topic, groups, task) {
+      // groups: [{slot, entries}] -> hasil [{key, hookTitle, category, topicPrompt}] per slot
+      const body = groups.map(g => `### ${g.slot}\n${candText(g.entries)}`).join('\n\n');
+      const r = await callGeminiWithFallback({
+        systemPrompt: `Anda kurator konten dakwah. ${GUARD}\n${STRICT_SCHOLARLY_GUARDRAILS}`,
+        userPrompt: `Konteks: ${topic}\nUntuk SETIAP bagian di bawah, pilih ${groups[0].count} key paling relevan & menyentuh hati.\n\n${body}\n\nFormat JSON: {"picks":[{"slot":"nama bagian","key":"...","hookTitle":"judul hook maks 65 karakter","category":"TAUHID (AKIDAH)|FIQIH|TASAWUF (AKHLAK)","topicPrompt":"topik carousel"}]}`,
+        task
+      });
+      return Array.isArray(r?.picks) ? r.picks : [];
+    }
+
+    async function fetchDailyFiveRecommendations() {
+      if (appState.isLoadingDaily) return;
       appState.isLoadingDaily = true;
       renderDailyRecommendationsSkeleton();
-
       const h = appState.hijriInfo;
-      const systemPrompt = `Anda adalah pakar ilmu Al-Qur'an, Hadits Shahih, dan kurator konten dakwah visual Islami berbahasa Indonesia.
-${STRICT_SCHOLARLY_GUARDRAILS}`;
-
-      const userPrompt = `Hari ini adalah ${h.gregorianFormatted}, bertepatan dengan tanggal Hijriah: ${h.formatted} (Hari ${h.weekdayName}, tanggal ${h.day} bulan ${h.monthName} ${h.year} H).
-
-Buatlah TEPAT 5 rekomendasi dalil terverifikasi dalam format JSON berikut:
-- Item 1 (WAJIB type: "momentum"): Terkait langsung dengan momentum Hijriah hari ini (${h.formatted} / bulan ${h.monthName} / amalan sunnah hari ${h.weekdayName} atau keutamaan tanggal Hijriah hari ini).
-- Item 2, 3, 4, 5 (WAJIB type: "daily"): 4 refleksi kehidupan sehari-hari yang dekat dengan masalah manusia modern yang terdistribusi seimbang pada 3 cabang ilmu: "TAUHID (AKIDAH)", "FIQIH", dan "TASAWUF (AKHLAK)".
-
-Format JSON wajib:
-{
-  "momentumContext": "Ringkasan 1 kalimat momentum Hijriah & hari ini",
-  "recommendations": [
-    {
-      "id": "rec-1",
-      "type": "momentum",
-      "momentumBadge": "Label singkat momentum, misal: 16 Jumadil Akhir • Sunnah Jumat",
-      "dalilType": "HADITS",
-      "category": "TASAWUF (AKHLAK)",
-      "authenticityStatus": "Shahih",
-      "hookTitle": "Judul hook singkat & menyentuh hati (maks 65 karakter)",
-      "arabicText": "Teks Arab berharakat lengkap & akurat",
-      "translation": "Terjemahan Bahasa Indonesia akurat",
-      "sourceRef": "HR. Muslim no. 2565",
-      "topicPrompt": "Topik lengkap untuk dijadikan carousel dakwah"
-    }
-  ]
-}
-Pastikan array "recommendations" berisi TEPAT 5 objek (index 0 adalah "momentum", index 1..4 adalah "daily").`;
-
+      const rnd = a => a[Math.floor(Math.random() * a.length)];
+      const slots = [
+        { slot: 'momentum', q: `${h.weekdayName} ${h.monthName} puasa sunnah amalan keutamaan waktu`, cat: 'TASAWUF (AKHLAK)' },
+        { slot: 'daily-1', q: rnd(['iman tauhid tawakal takdir syukur', 'allah esa bergantung yakin rezeki']), cat: 'TAUHID (AKIDAH)' },
+        { slot: 'daily-2', q: rnd(['shalat puasa zakat halal haram wudhu', 'sedekah jual beli hutang amanah']), cat: 'FIQIH' },
+        { slot: 'daily-3', q: rnd(['sabar ikhlas jujur sombong hati', 'akhlak lisan tetangga maaf marah']), cat: 'TASAWUF (AKHLAK)' },
+        { slot: 'daily-4', q: rnd(['keluarga orang tua ilmu waktu teman', 'doa taubat dzikir ibadah bahagia']), cat: 'TASAWUF (AKHLAK)' }
+      ];
       try {
-        const result = await callGeminiWithFallback({ systemPrompt, userPrompt, task: 'Memuat 5 rekomendasi dalil hari ini' });
-        if (!result || !Array.isArray(result.recommendations) || result.recommendations.length === 0) {
-          throw new Error('AI tidak mengembalikan daftar rekomendasi yang valid.');
+        await loadDalilData();
+        const used = new Set();
+        const groups = slots.map(s => {
+          const c = searchLocal(s.q, 4).filter(e => !used.has(e.key)).slice(0, 8);
+          return { slot: s.slot, entries: c, count: 1 };
+        });
+        let picks = [];
+        if (appState.apiKey.trim()) {
+          try { picks = await pickByAI(`Momentum Hijriah ${h.formatted}, hari ${h.weekdayName}`, groups, 'Memilih 5 rekomendasi dalil'); } catch { /* fallback lokal */ }
         }
-
-        appState.dailyRecommendations = result.recommendations.slice(0, 5).map((item, idx) => ({
-          ...item,
-          id: item.id || `rec-${idx + 1}`,
-          type: idx === 0 ? 'momentum' : 'daily',
-          dalilType: (item.dalilType || '').toUpperCase().includes('QUR') ? "AL-QUR'AN" : 'HADITS',
-          category: normalizeCategory(item.category),
-          authenticityStatus: item.authenticityStatus || ((item.dalilType || '').toUpperCase().includes('QUR') ? "Al-Qur'an Terverifikasi" : 'Shahih')
-        }));
-
-        if (result.momentumContext) {
-          const sub = document.getElementById('dailyMomentumSubtitle');
-          if (sub) sub.textContent = result.momentumContext;
-        }
-
+        const items = slots.map((s, i) => {
+          const g = groups[i];
+          const p = picks.find(x => x.slot === s.slot && g.entries.some(e => e.key === x.key));
+          const e = p ? DALIL.byKey.get(p.key) : rnd(g.entries);
+          if (!e) return null;
+          used.add(e.key);
+          return entryToItem(e, { category: s.cat, ...(p || {}) }, `rec-${i + 1}`,
+            i === 0 ? { type: 'momentum', momentumBadge: `${h.day} ${h.monthName} • ${h.weekdayName}` } : { type: 'daily' });
+        }).filter(Boolean);
+        if (!items.length) throw new Error('Tidak ada dalil yang cocok di dataset.');
+        appState.dailyRecommendations = items;
+        const sub = document.getElementById('dailyMomentumSubtitle');
+        if (sub) sub.textContent = `${h.gregorianFormatted} • ${h.formatted}`;
         renderDailyRecommendationsList();
-        showToast(`5 Rekomendasi Dalil (1 Momentum + 4 Kehidupan Sehari-hari) berhasil dimuat oleh ${aiLabel()}!`, 'success');
+        showToast(`${items.length} rekomendasi dalil dimuat dari dataset Tanzil & HadeethEnc.`, 'success');
       } catch (err) {
         renderDailyRecommendationsError(err.message);
-        showToast(aiError(err), 'error');
-      } finally {
-        appState.isLoadingDaily = false;
-      }
+        showToast(err.message, 'error');
+      } finally { appState.isLoadingDaily = false; }
     }
 
     async function searchDalilByTopic(topicQuery) {
       const query = (topicQuery || '').trim();
-      if (!query) {
-        showToast('Ketik topik kehidupan sehari-hari yang ingin dicari terlebih dahulu.', 'warning');
-        return;
-      }
-      if (!appState.apiKey.trim()) {
-        showToast('Masukkan & aktifkan API Key (Gemini atau Claude) terlebih dahulu untuk mencari dalil via AI.', 'warning');
-        return;
-      }
+      if (!query) { showToast('Ketik topik kehidupan sehari-hari yang ingin dicari terlebih dahulu.', 'warning'); return; }
       if (appState.isLoadingSearch) return;
-
       appState.isLoadingSearch = true;
       const container = document.getElementById('topicSearchResultsContainer');
       container.classList.remove('hidden');
-      container.innerHTML = `
-        <div class="p-4 rounded-2xl bg-[#F7F3EB] border border-[#DED6C6] text-xs text-[#4A5D50] flex items-center gap-3">
-          <span class="w-4 h-4 border-2 border-[#A38A48] border-t-transparent rounded-full animate-spin shrink-0"></span>
-          <span>Mencari 4 dalil Al-Qur'an &amp; Hadits Shahih terkait <strong>"${escapeHtml(query)}"</strong>...</span>
-        </div>
-      `;
-
-      const systemPrompt = `Anda adalah peneliti Al-Qur'an dan Hadits Shahih yang membantu kreator dakwah menemukan dalil yang 100% akurat dan terverifikasi.
-${STRICT_SCHOLARLY_GUARDRAILS}`;
-
-      const userPrompt = `Carikan TEPAT 4 dalil (kombinasi ayat Al-Qur'an dan Hadits Shahih) yang paling relevan, menyentuh hati, dan aplikatif untuk topik kehidupan sehari-hari: "${query}".
-
-Format JSON wajib:
-{
-  "searchedTopic": "${query}",
-  "results": [
-    {
-      "id": "srch-1",
-      "dalilType": "AL-QUR'AN",
-      "category": "TASAWUF (AKHLAK)",
-      "authenticityStatus": "Al-Qur'an Terverifikasi",
-      "hookTitle": "Judul hook singkat & relevan",
-      "arabicText": "Teks Arab Mushaf Utsmani berharakat lengkap",
-      "translation": "Terjemahan Bahasa Indonesia akurat",
-      "sourceRef": "QS. Al-Insyirah: 5–6",
-      "topicPrompt": "Topik carousel untuk dalil ini"
-    }
-  ]
-}`;
-
+      container.innerHTML = `<div class="p-4 rounded-2xl bg-[#F7F3EB] border border-[#DED6C6] text-xs text-[#4A5D50] flex items-center gap-3"><span class="w-4 h-4 border-2 border-[#A38A48] border-t-transparent rounded-full animate-spin shrink-0"></span><span>Mencari dalil di dataset untuk <strong>"${escapeHtml(query)}"</strong>...</span></div>`;
       try {
-        const result = await callGeminiWithFallback({ systemPrompt, userPrompt, task: 'Mencari dalil sesuai topik' });
-        if (!result || !Array.isArray(result.results) || result.results.length === 0) {
-          throw new Error('Tidak ditemukan hasil dalil yang valid dari AI.');
+        await loadDalilData();
+        const cands = searchLocal(await expandQuery(query), 8);
+        if (!cands.length) throw new Error('Tidak ada dalil yang cocok. Coba kata kunci lain.');
+        let picks = [];
+        if (appState.apiKey.trim()) {
+          try { picks = await pickByAI(`Topik: ${query}`, [{ slot: 'hasil', entries: cands, count: 4 }], 'Memilih dalil sesuai topik'); } catch { /* fallback lokal */ }
         }
-
-        appState.searchResults = result.results.slice(0, 4).map((item, idx) => ({
-          ...item,
-          id: item.id || `srch-${idx + 1}`,
-          dalilType: (item.dalilType || '').toUpperCase().includes('QUR') ? "AL-QUR'AN" : 'HADITS',
-          category: normalizeCategory(item.category),
-          authenticityStatus: item.authenticityStatus || ((item.dalilType || '').toUpperCase().includes('QUR') ? "Al-Qur'an Terverifikasi" : 'Shahih')
-        }));
-
+        const chosen = []; const seen = new Set();
+        picks.forEach(p => { const e = DALIL.byKey.get(p.key); if (e && !seen.has(e.key)) { seen.add(e.key); chosen.push([e, p]); } });
+        cands.forEach(e => { if (chosen.length < 4 && !seen.has(e.key)) { seen.add(e.key); chosen.push([e, null]); } });
+        appState.searchResults = chosen.slice(0, 4).map(([e, p], i) => entryToItem(e, p, `srch-${i + 1}`));
         renderSearchResultsList(query);
-        showToast(`Ditemukan ${appState.searchResults.length} dalil terverifikasi untuk "${query}" (dicari oleh ${aiLabel()}).`, 'success');
+        showToast(`Ditemukan ${appState.searchResults.length} dalil dari dataset.`, 'success');
       } catch (err) {
-        container.innerHTML = `
-          <div class="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-800">
-            <strong>Gagal mencari dalil:</strong> ${escapeHtml(err.message)}
-          </div>
-        `;
-        showToast(aiError(err), 'error');
-      } finally {
-        appState.isLoadingSearch = false;
-      }
+        container.innerHTML = `<div class="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-800"><strong>Gagal mencari dalil:</strong> ${escapeHtml(err.message)}</div>`;
+        showToast(err.message, 'error');
+      } finally { appState.isLoadingSearch = false; }
     }
 
     /**
