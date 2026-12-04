@@ -1169,7 +1169,7 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
 
     const GRADE_LABEL = { 'sahih': 'Shahih', 'hasan': 'Hasan', 'hasan-sahih': 'Hasan Shahih', 'sahih-lighairih': 'Shahih li ghairihi', 'hasan-lighairih': 'Hasan li ghairihi' };
     const gradeLabel = e => (e.gradeKey && GRADE_LABEL[e.gradeKey]) || e.grade || 'Derajat tidak tercantum';
-    const gradeBadgeClass = k => /^sahih/.test(k || '') ? 'bg-emerald-50 text-emerald-800 border border-emerald-300' : /hasan/.test(k || '') ? 'bg-sky-50 text-sky-800 border border-sky-300' : 'bg-amber-50 text-amber-800 border border-amber-300';
+    const gradeBadgeClass = (k, type) => type === "AL-QUR'AN" || /^sahih/.test(k || '') ? 'bg-emerald-50 text-emerald-800 border border-emerald-300' : /hasan/.test(k || '') ? 'bg-sky-50 text-sky-800 border border-sky-300' : 'bg-amber-50 text-amber-800 border border-amber-300';
 
     function loadDalilData() {
       if (DALIL.ready) return DALIL.ready;
@@ -1704,7 +1704,7 @@ Format JSON wajib:
             <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-[#163020]/10 text-[#163020] border border-[#163020]/20">
               ${escapeHtml(item.category)}
             </span>
-            <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold ${gradeBadgeClass(item.gradeKey)}">
+            <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold ${gradeBadgeClass(item.gradeKey, item.dalilType)}">
               ⚠ Cek ke sumber • ${escapeHtml(item.authenticityStatus || 'Derajat tidak tercantum')}
             </span>
           </div>
