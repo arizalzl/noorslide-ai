@@ -1156,7 +1156,7 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
       const j = u => fetch(u).then(r => { if (!r.ok) throw new Error(`${u} tidak ditemukan. Jalankan build-data.mjs & buka lewat server (bukan file://).`); return r.json(); });
       DALIL.ready = Promise.all([j('data/quran.json'), j('data/hadith.json')]).then(([q, h]) => {
         q.forEach(v => { const key = `q:${v.s}:${v.a}`; DALIL.all.push({ key, t: 'Q', ref: `QS. ${v.n}: ${v.a}`, ar: v.ar, tr: v.id, ver: v.ver, fn: v.fn || '', grade: '', ex: '', hay: norm(v.id) }); });
-        h.forEach(v => { const key = `h:${v.id}`; DALIL.all.push({ key, t: 'H', ref: v.attr, ar: v.ar, tr: v.id_t, grade: v.grade, ex: v.ex || '', hay: norm(`${v.id_t} ${v.cat} ${v.ex}`) }); });
+        h.forEach(v => { const key = `h:${v.id}`; DALIL.all.push({ key, t: 'H', ref: (v.ref || v.attr || ''), ar: v.ar, tr: v.id_t, grade: v.grade, ex: v.ex || '', hay: norm(`${v.id_t} ${v.cat} ${v.ex}`) }); });
         DALIL.all.forEach(e => DALIL.byKey.set(e.key, e));
       }).catch(e => { DALIL.ready = null; throw e; });
       return DALIL.ready;
