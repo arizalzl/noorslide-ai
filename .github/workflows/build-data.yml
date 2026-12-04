@@ -1,6 +1,8 @@
 name: Build data dalil
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '0 3 1 * *'   # tanggal 1 tiap bulan, 03:00 UTC (10:00 WIB)
 permissions:
   contents: write
 jobs:
