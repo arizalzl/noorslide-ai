@@ -371,10 +371,11 @@
                   id="inputPointCount"
                   class="w-full rounded-xl bg-[#F7F3EB] border border-[#D4CCB8] px-3 py-2 text-xs sm:text-sm text-[#163020] focus:outline-none focus:border-[#A38A48] focus:bg-white transition"
                 >
+                  <option value="auto" selected>Otomatis (sesuai kebutuhan)</option>
                   <option value="6">6 Poin (10 Slide)</option>
                   <option value="5">5 Poin (9 Slide)</option>
                   <option value="4">4 Poin (8 Slide)</option>
-                  <option value="3" selected>3 Poin (7 Slide)</option>
+                  <option value="3">3 Poin (7 Slide)</option>
                   <option value="2">2 Poin (6 Slide)</option>
                   <option value="1">1 Poin (5 Slide)</option>
                 </select>
@@ -1444,7 +1445,9 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
       if (appState.isGeneratingCarousel) return;
 
       const unifiedInput = document.getElementById('inputUnifiedDalil').value.trim();
-      const pointCount = parseInt(document.getElementById('inputPointCount').value, 10) || 3;
+      const pointSel = document.getElementById('inputPointCount').value;
+      const isAutoCount = pointSel === 'auto';
+      const pointCount = isAutoCount ? 5 : (parseInt(pointSel, 10) || 3); // otomatis: batas maksimal 5 poin
       const username = document.getElementById('inputUsername').value.trim() || '@lightofhijrah';
 
       if (!unifiedInput) {
@@ -1514,7 +1517,7 @@ ${unifiedInput}
 
 KANDIDAT DATASET (pilih satu key persis; ${GUARD}):\n${cands.map(e => `[${e.key}] ${e.t === 'Q' ? 'Ayat' : 'Hadits'} ${e.ref}\nTerjemahan: ${e.tr.slice(0, 700)}${e.ex ? `\nPenjelasan (HadeethEnc): ${e.ex.slice(0, 900)}` : ''}`).join('\n\n')}
 
-Susun menjadi konten lengkap Instagram Carousel Islami dengan jumlah poin pembahasan TEPAT ${pointCount} poin (array "points" berisi ${pointCount} objek). ${getTemplateInstruction()} ${pointCount > 3 ? 'Karena poin lebih dari 3: setiap poin wajib membawa sudut baru tanpa mengulang, dan diakhiri celah rasa penasaran menuju poin berikutnya.' : ''}
+Susun menjadi konten lengkap Instagram Carousel Islami dengan ${isAutoCount ? 'jumlah poin pembahasan ditentukan OLEH ANDA sesuai kebutuhan: antara 2 sampai 5 poin (array "points" berisi sejumlah itu). Sesuaikan dengan alur cerita terpilih dan kedalaman dalil: alur "3 Langkah Praktis" = tepat 3 poin; "Mitos vs Fakta" 2-4 poin; "Kuis Benar atau Salah" 3-5 poin; alur Masalah-Solusi 3 poin kecuali materi jelas butuh lebih. Jangan menambah poin hanya demi memenuhi kuota, dan jangan memadatkan bila materi memang kaya.' : `jumlah poin pembahasan TEPAT ${pointCount} poin (array "points" berisi ${pointCount} objek).`} ${getTemplateInstruction()} ${(isAutoCount || pointCount > 3) ? 'Jika poin lebih dari 3: setiap poin wajib membawa sudut baru tanpa mengulang, dan diakhiri celah rasa penasaran menuju poin berikutnya.' : ''}
 
 Format JSON wajib:
 {
@@ -4901,25 +4904,30 @@ try {(function () {
   })();
 </script>
 <script id="slide-count-sync">
-  // Label "Jumlah Slide Poin" selalu mengikuti total slide nyata (termasuk slide Dalil terpecah & slide Doa).
+  // Label "Jumlah Slide Poin": opsi angka mengikuti total slide nyata (termasuk Dalil terpecah & Doa).
+  // Opsi "Otomatis" tidak pernah diubah pilihannya; hanya menampilkan hasil terakhir.
   (function () {
-    var lastLen = null;
     function sync() {
       try {
         var sel = document.getElementById('inputPointCount');
         if (!sel) return;
         var n = appState.carouselData.points.length;
-        var extra = buildSlideDescriptorList().length - n;
+        var total = buildSlideDescriptorList().length, extra = total - n;
         Array.prototype.forEach.call(sel.options, function (o) {
+          if (o.value === 'auto') { o.textContent = 'Otomatis (sesuai kebutuhan)' + (appState.autoCountUsed ? ' \u2022 hasil: ' + n + ' Poin / ' + total + ' Slide' : ''); return; }
           var k = parseInt(o.value, 10);
           o.textContent = k + ' Poin (' + (k + extra) + ' Slide)';
         });
-        if (lastLen !== n) {
-          lastLen = n;
-          if (Array.prototype.some.call(sel.options, function (o) { return +o.value === n; })) sel.value = String(n);
-        }
       } catch (e) {}
     }
+    var _g = generateFullCarouselWithAI;
+    generateFullCarouselWithAI = async function () {
+      var sel = document.getElementById('inputPointCount');
+      var r = await _g.apply(this, arguments);
+      appState.autoCountUsed = !!sel && sel.value === 'auto';
+      sync();
+      return r;
+    };
     var _r = refreshAllCanvasAndEditors;
     refreshAllCanvasAndEditors = function () { var r = _r.apply(this, arguments); sync(); return r; };
     window.addEventListener('DOMContentLoaded', sync);
