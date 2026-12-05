@@ -1,6 +1,6 @@
 // Jalankan: node build-data.mjs   (Node 18+)
-// Sumber: API quranenc.com (Al-Qur'an) dan hadeethenc.com (hadis).
-// Hasil: ./data/quran.json dan ./data/hadith.json
+// Sumber: API quranenc.com (Al-Qur'an), hadeethenc.com (hadis), dan events.api.islamic.network (peristiwa, opsional).
+// Hasil: ./data/quran.json, ./data/hadith.json, ./data/events.json (+ events-review.json untuk kurasi)
 import fs from 'node:fs/promises';
 
 const API = 'https://hadeethenc.com/api/v1';
@@ -83,9 +83,66 @@ async function buildHadith() {
   console.log('Hadis:', out.length);
 }
 
+// ===== Peristiwa Islami (opsional): Events API Islamic Network =====
+// Alur: ambil semua peristiwa -> tulis data/events-review.json (bahan kurasi) ->
+// saring dengan events-allow.json (whitelist slug + kata kunci dalil `q`) -> tulis data/events.json.
+// Kegagalan API TIDAK menggagalkan build Qur'an/hadis; events.json lama dipertahankan.
+const EV_API = process.env.EVENTS_API || 'https://events.api.islamic.network/v1';
+const EV_KIND = { observance: 'ibadah', birth: 'sirah', passing: 'sirah', historical: 'sejarah' };
+const EV_KINDS_OK = new Set(['nabi', 'sirah', 'ibadah', 'puasa', 'sejarah', 'tema']);
+const firstText = o => (o && (o.id || o.en || o['ar-Latn'] || Object.values(o)[0])) || '';
+
+async function buildEvents() {
+  const all = [];
+  for (let p = 1; ; p++) {
+    const r = await get(`${EV_API}/events?limit=200&page=${p}`);
+    (r.data || []).forEach(e => all.push(e));
+    if (p >= +(r.meta?.pages || 1)) break;
+    await sleep(150);
+  }
+  if (!all.length) throw new Error('Events API mengembalikan 0 peristiwa');
+
+  let allow = {};
+  try { allow = JSON.parse(await fs.readFile('events-allow.json', 'utf8')); } catch { console.log('events-allow.json tidak ada: events.json akan kosong.'); }
+  delete allow._petunjuk;
+
+  const review = all
+    .filter(e => e.slug && e.date && e.date.month >= 1 && e.date.month <= 12 && e.date.day >= 1 && e.date.day <= 30)
+    .map(e => ({
+      slug: e.slug, m: e.date.month, d: e.date.day, cat: e.category || '',
+      en: e.title?.en || firstText(e.title), latin: e.title?.['ar-Latn'] || '', ar: e.title?.ar || '',
+      yh: e.year?.hijri ?? null, yg: e.year?.gregorian ?? null, allowed: !!allow[e.slug]
+    }))
+    .sort((a, b) => a.m - b.m || a.d - b.d || a.slug.localeCompare(b.slug));
+  await fs.writeFile('data/events-review.json', JSON.stringify(review, null, 1));
+  const byCat = {}; review.forEach(e => { byCat[e.cat || '(tanpa kategori)'] = (byCat[e.cat || '(tanpa kategori)'] || 0) + 1; });
+  console.log('Events API:', review.length, 'peristiwa. Per kategori:', byCat);
+
+  const bySlug = new Map(all.map(e => [e.slug, e]));
+  const out = [];
+  for (const [slug, cfg] of Object.entries(allow)) {
+    const e = bySlug.get(slug);
+    if (!e) { console.warn('events-allow: slug tidak ditemukan di API ->', slug); continue; }
+    if (!cfg || !String(cfg.q || '').trim()) { console.warn('events-allow: "q" wajib diisi, dilewati ->', slug); continue; }
+    const yr = e.year ? ` (${[e.year.hijri != null ? e.year.hijri + ' H' : '', e.year.gregorian != null ? e.year.gregorian + ' M' : ''].filter(Boolean).join(' / ')})` : '';
+    const title = cfg.t || ((e.title?.en || firstText(e.title)) + yr);
+    const k = EV_KINDS_OK.has(cfg.k) ? cfg.k : (EV_KIND[e.category] || 'sejarah');
+    const note = [cfg.n, 'Sumber: Islamic Network Events API. Tanggal bisa berbeda antar rujukan; verifikasi sebelum diposting.'].filter(Boolean).join(' ');
+    out.push({ slug, m: e.date.month, d: e.date.day, k, t: title, q: String(cfg.q).trim(), n: note, force: !!cfg.force });
+  }
+  out.sort((a, b) => a.m - b.m || a.d - b.d);
+  await fs.writeFile('data/events.json', JSON.stringify(out));
+  console.log('Events terpakai (lolos whitelist):', out.length);
+  return out.length;
+}
+
 await fs.mkdir('data', { recursive: true });
 await buildQuran();
 await buildHadith();
+let eventsOk = false;
+try { await buildEvents(); eventsOk = true; } catch (e) { console.warn('PERINGATAN: peristiwa islami dilewati (' + e.message + '). data/events.json lama dipertahankan.'); }
 // HadeethEnc tidak punya nomor versi, jadi catat tanggal pengambilan data (WIB-agnostik, format YYYY-MM-DD, UTC)
-await fs.writeFile('data/meta.json', JSON.stringify({ hadithFetched: new Date().toISOString().slice(0, 10) }));
-console.log('Selesai. Atribusi: QuranEnc (quranenc.com) & HadeethEnc (hadeethenc.com).');
+const today = new Date().toISOString().slice(0, 10);
+let prev = {}; try { prev = JSON.parse(await fs.readFile('data/meta.json', 'utf8')); } catch {}
+await fs.writeFile('data/meta.json', JSON.stringify({ ...prev, hadithFetched: today, ...(eventsOk ? { eventsFetched: today } : {}) }));
+console.log('Selesai. Atribusi: QuranEnc (quranenc.com), HadeethEnc (hadeethenc.com) & Islamic Network Events API (islamic.network).');
