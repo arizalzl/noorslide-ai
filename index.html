@@ -1331,6 +1331,19 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
       while (end + 1 < full.length && /[\u064B-\u065F\u0670]/.test(full[end + 1])) end++;
       return full.slice(start, end + 1).trim();
     }
+    function doaNorm(x) { return String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z]+/g, ' ').trim(); }
+    function doaOverlap(a, b) {
+      const A = doaNorm(a).split(' ').filter(Boolean), B = new Set(doaNorm(b).split(' ').filter(Boolean));
+      return A.length ? A.filter(w => B.has(w)).length / A.length : 0;
+    }
+    // Pola dataset: "Latin doa (arti doa)". Mengembalikan {latin, meaning} atau null jika bukan pola itu.
+    function splitDoaTranslation(tr, aiLatin) {
+      const m = String(tr || '').trim().match(/^[\s\u201C"'\u2018]*([^()]+?)\s*\(([^()]+)\)[\s\u201D"'\u2019.]*$/);
+      if (!m) return null;
+      const looksLatin = doaOverlap(m[1], aiLatin) >= 0.5 || /[\u0101\u012B\u016B\u1E61\u015B\u1E25\u1E63\u1E0D\u1E6D\u1E93\u02BF\u02BE]/i.test(m[1]);
+      if (!looksLatin || !m[2].trim()) return null;
+      return { latin: m[1].replace(/[\s\u201C\u201D"]+$/g, '').trim(), meaning: m[2].trim() };
+    }
     async function extractDoaFromDalil(entry) {
       const arStripped = arMap(entry.ar).n;
       const likely = /(\u0627\u0644\u0644\u0647\u0645|\u0631\u0628\u0646\u0627|\u0631\u0628\u064A|\u0631\u0628 |\u0633\u0628\u062D\u0627\u0646\u0643|\u062D\u0633\u0628\u0646\u0627|\u0627\u0639\u0648\u0630|\u0627\u0633\u062A\u063A\u0641\u0631)/.test(arStripped)
@@ -1347,7 +1360,13 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
       if (!arabic || !latin || arabic.split(/\s+/).length > 70) return null;
       let tr = String(r.translation || '').trim();
       if (tr && !String(entry.tr).includes(tr)) tr = '';
-      return { by: String(r.by || 'Nabi Muhammad SAW').trim(), arabic, latin, translation: tr };
+      // Terjemahan dataset kadang sudah memuat Latin + arti dalam kurung. Pakai Latin dari dataset (sumber) dan tampilkan artinya saja,
+      // supaya Latin tidak tampil dua kali dan tidak ada dua ejaan berbeda.
+      let latinFinal = latin, latinSource = 'ai';
+      const sp = splitDoaTranslation(tr, latin);
+      if (sp) { latinFinal = sp.latin; tr = sp.meaning; latinSource = 'dataset'; }
+      else if (tr && doaOverlap(tr, latin) >= 0.6) tr = '';
+      return { by: String(r.by || 'Nabi Muhammad SAW').trim(), arabic, latin: latinFinal, translation: tr, latinSource };
     }
 
     async function fetchDailyFiveRecommendations() {
@@ -1654,7 +1673,7 @@ Format JSON wajib:
           const srcText = `${entry.tr} ${entry.ex}`.toLowerCase();
           const hits = [...new Set((allText.match(risky) || []).map(x => x.toLowerCase()).filter(x => !srcText.includes(x)))];
           if (hits.length) warns.push(`Kata berisiko tidak ada di teks dalil: ${hits.join(', ')}. Periksa/ubah di caption & slide.`);
-          if (cd.dalil.doa) warns.push(`Slide Doa ${cd.dalil.doa.by}: teks Arab disalin persis dari dalil, tetapi tulisan Latin dibuat AI. Cek pelafalan sebelum dipublikasikan.`);
+          if (cd.dalil.doa) warns.push(cd.dalil.doa.latinSource === 'dataset' ? `Slide Doa ${cd.dalil.doa.by}: teks Arab dan tulisan Latin diambil dari dataset (HadeethEnc), ejaan Latin mengikuti sumber.` : `Slide Doa ${cd.dalil.doa.by}: teks Arab disalin persis dari dalil, tetapi tulisan Latin dibuat AI. Cek pelafalan sebelum dipublikasikan.`);
           cd.warnings = warns;
           let box = document.getElementById('dalilWarnings');
           if (!box) { box = document.createElement('div'); box.id = 'dalilWarnings'; box.className = 'mt-2 p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-[11px] text-amber-900 leading-relaxed'; document.getElementById('captionOutputTextarea').insertAdjacentElement('beforebegin', box); }
@@ -1894,17 +1913,13 @@ Format JSON wajib:
       // Slide Doa Nabi (opsional, tepat SEBELUM dalil): hanya jika dalil memuat doa yang dibaca nabi
       const doa = data.dalil.doa;
       if (doa && String(doa.latin || '').trim()) {
-        slides.push({
+        paginateDoa(doa).forEach(pg => slides.push(Object.assign({
           kind: 'doa',
-          label: 'Doa',
           category: data.category,
           by: doa.by || 'Nabi Muhammad SAW',
-          arabicText: doa.arabic || '',
-          latinText: doa.latin,
-          translation: doa.translation || '',
           sourceRef: data.dalil.sourceRef,
           username: data.username
-        });
+        }, pg)));
       }
 
       // Slide Dalil (dipecah jadi 2 slide jika terjemah > 35 kata atau Arab > 28 kata)
@@ -3130,71 +3145,122 @@ Format JSON wajib:
 
     /**
      * DOA SLIDE: doa yang dibaca nabi, disorot dengan huruf Latin (emas) agar mudah dibaca & diikuti.
-     * Urutan: label -> Arab (kecil) -> Latin (sorotan emas, besar) -> arti -> pill sumber.
+     * Arab & Latin selalu satu ukuran. Doa panjang dipecah jadi beberapa slide (lihat paginateDoa)
+     * supaya huruf tidak lebih kecil dari batas baca (DOA_MIN_SCALE).
      */
+    const DOA_SAFE_TOP = 134, DOA_SAFE_BOTTOM = 1152, DOA_MAX_H = DOA_SAFE_BOTTOM - DOA_SAFE_TOP;
+    const DOA_TOP_PADDING = 100, DOA_MIN_CARD_H = 700;
+    const DOA_MIN_SCALE = 0.8; // batas terkecil agar masih nyaman dibaca; di bawah ini doa dipecah ke slide lain
+
+    function computeDoaLayout(ctx, d, scale, minFont = 30) {
+      const cardW = 1080 - 84 * 2, innerTextW = cardW - 96;
+      const hasAr = Boolean(String(d.arabicText || '').trim());
+      const hasLa = Boolean(String(d.latinText || '').trim());
+      const hasTr = Boolean(String(d.translation || '').trim());
+      const fs = Math.max(minFont, Math.round(((hasAr && hasLa) ? 46 : 54) * scale)); // Arab & Latin sama
+      const arLH = Math.round(fs * 1.65);
+      let arLines = [], arH = 0;
+      if (hasAr) {
+        ctx.font = `700 ${fs}px "Amiri", serif`;
+        arLines = wrapArabicText(ctx, d.arabicText, innerTextW);
+        arH = arLines.length * arLH + 16;
+      }
+      const laLH = Math.round(fs * 1.4);
+      const laFontStr = `italic 700 ${fs}px "Plus Jakarta Sans", sans-serif`;
+      const laPad = Math.round(30 * scale);
+      let laLines = [], laBoxH = 0;
+      if (hasLa) {
+        ctx.font = laFontStr;
+        laLines = wrapLatinText(ctx, d.latinText, innerTextW - laPad * 2);
+        laBoxH = laLines.length * laLH + laPad * 2;
+      }
+      const trFont = Math.max(26, Math.round(((hasAr || hasLa) ? 32 : 40) * scale));
+      const trLH = Math.round(trFont * 1.42);
+      const trFontStr = `400 ${trFont}px "Plus Jakarta Sans", sans-serif`;
+      let trLines = [], trH = 0;
+      if (hasTr) {
+        ctx.font = trFontStr;
+        const q = (d.quoteOpen === false ? '' : '\u201C') + String(d.translation).trim() + (d.quoteClose === false ? '' : '\u201D');
+        trLines = wrapLatinText(ctx, q, innerTextW);
+        trH = trLines.length * trLH;
+      }
+      const gapA = (hasAr && hasLa) ? Math.round(22 * scale) : 0;
+      const gapB = (hasTr && (hasAr || hasLa)) ? Math.round(26 * scale) : 0;
+      const gapC = Math.round(28 * scale);
+      const pillH = Math.round(56 * scale);
+      const pillFont = Math.max(26, Math.round(30 * scale));
+      const bottomPad = Math.round(34 * scale);
+      let cardH = DOA_TOP_PADDING + arH + gapA + laBoxH + gapB + trH + gapC + pillH + bottomPad;
+      let extraPad = 0;
+      if (cardH < DOA_MIN_CARD_H) { extraPad = (DOA_MIN_CARD_H - cardH) / 2; cardH = DOA_MIN_CARD_H; }
+      return { scale, hasAr, hasLa, hasTr, fs, arLH, arLines, arH, laLH, laFontStr, laLines, laBoxH, laPad, trLH, trFontStr, trLines, trH, gapA, gapB, gapC, pillH, pillFont, cardH, extraPad };
+    }
+
+    // Pemecah doa panjang: 1 slide jika muat di batas baca; jika tidak, Arab+Latin | Arti; jika masih tidak muat,
+    // Arab, Latin, dan Arti masing-masing dipotong per slide (tanpa mengubah satu kata pun).
+    let _doaMeasureCtx = null;
+    const _doaPageCache = {};
+    function paginateDoa(doa) {
+      if (!_doaMeasureCtx) _doaMeasureCtx = document.createElement('canvas').getContext('2d');
+      const mctx = _doaMeasureCtx;
+      const fontsOk = (document.fonts && document.fonts.check) ? (document.fonts.check('700 20px Amiri') && document.fonts.check('700 20px "Plus Jakarta Sans"')) : true;
+      const key = JSON.stringify([doa.arabic, doa.latin, doa.translation, fontsOk]);
+      if (_doaPageCache[key]) return _doaPageCache[key];
+      const fits = d => computeDoaLayout(mctx, d, DOA_MIN_SCALE).cardH <= DOA_MAX_H;
+      const ar = String(doa.arabic || '').trim(), la = String(doa.latin || '').trim(), tr = String(doa.translation || '').trim();
+      const chunk = (text, make) => {
+        const words = text.split(/\s+/).filter(Boolean), out = [];
+        let i = 0;
+        while (i < words.length) {
+          let lo = i + 1, hi = words.length, best = i + 1;
+          while (lo <= hi) { const mid = (lo + hi) >> 1; if (fits(make(words.slice(i, mid).join(' ')))) { best = mid; lo = mid + 1; } else hi = mid - 1; }
+          let end = best;
+          if (end < words.length) { // utamakan putus di tanda baca bila ada di 35% terakhir
+            const minEnd = i + Math.ceil((best - i) * 0.65);
+            for (let k = best; k >= minEnd && k > i; k--) { if (/[,.;:!?\u060C\u061B\u06D4)\u201D"]$/.test(words[k - 1])) { end = k; break; } }
+          }
+          out.push(words.slice(i, end).join(' ')); i = end;
+        }
+        return out;
+      };
+      const pages = [];
+      const add = (base, slug, parts, mk) => parts.forEach((t, k) => {
+        const n = parts.length;
+        pages.push(Object.assign({ label: n > 1 ? `${base} ${k + 1}/${n}` : base, tag: n > 1 ? `${base.replace(/^Doa\s*/, '').toUpperCase()} ${k + 1}/${n}`.trim() : (base === 'Doa' ? '' : base.replace(/^Doa\s*/, '').toUpperCase()), slug: n > 1 ? `${slug}-${k + 1}` : slug,
+          quoteOpen: mk.tr ? k === 0 : undefined, quoteClose: mk.tr ? k === n - 1 : undefined }, mk.make(t)));
+      });
+      const full = { arabicText: ar, latinText: la, translation: tr };
+      if (fits(full)) {
+        pages.push(Object.assign({ label: 'Doa', tag: '', slug: 'doa' }, full));
+      } else {
+        const al = { arabicText: ar, latinText: la, translation: '' };
+        if (fits(al)) pages.push(Object.assign({ label: tr ? 'Doa Arab & Latin' : 'Doa', tag: tr ? 'ARAB & LATIN' : '', slug: tr ? 'doa-arab-latin' : 'doa' }, al));
+        else {
+          if (ar) add('Doa Arab', 'doa-arab', chunk(ar, t => ({ arabicText: t, latinText: '', translation: '' })), { make: t => ({ arabicText: t, latinText: '', translation: '' }) });
+          if (la) add('Doa Latin', 'doa-latin', chunk(la, t => ({ arabicText: '', latinText: t, translation: '' })), { make: t => ({ arabicText: '', latinText: t, translation: '' }) });
+        }
+        if (tr) add('Doa Arti', 'doa-arti', chunk(tr, t => ({ arabicText: '', latinText: '', translation: t, quoteOpen: false, quoteClose: false })), { tr: true, make: t => ({ arabicText: '', latinText: '', translation: t }) });
+      }
+      if (Object.keys(_doaPageCache).length > 40) Object.keys(_doaPageCache).forEach(k => delete _doaPageCache[k]);
+      return (_doaPageCache[key] = pages);
+    }
+
     function renderDoaSlide(ctx, slide, theme, slideIndex, totalSlides) {
-      const W = 1080;
-      const centerX = W / 2;
-      const cardX = 84;
-      const cardW = W - cardX * 2;
-      const innerTextW = cardW - 96;
+      const centerX = 540, cardX = 84, cardW = 1080 - cardX * 2, innerTextW = cardW - 96;
       const progressStr = `${String(slideIndex + 1).padStart(2, '0')} / ${String(totalSlides).padStart(2, '0')}`;
-      const hasArabic = Boolean(String(slide.arabicText || '').trim());
-      const hasTrans = Boolean(String(slide.translation || '').trim());
 
       renderSlideTopCategoryBadge(ctx, theme, slide.category);
 
-      const SAFE_TOP = 134;
-      const SAFE_BOTTOM = 1152;
-      const MAX_TOTAL_H = SAFE_BOTTOM - SAFE_TOP;
-      const MIN_CARD_H = 700;
-      const TOP_PADDING = 100;
-
-      let scale = 1.0;
-      let L = null;
+      let scale = 1.0, L = null;
       while (scale >= 0.55) {
-        const arFont = Math.max(30, Math.round(48 * scale));
-        const arLH = Math.round(arFont * 1.65);
-        let arLines = [], arH = 0;
-        if (hasArabic) {
-          ctx.font = `700 ${arFont}px "Amiri", serif`;
-          arLines = wrapArabicText(ctx, slide.arabicText, innerTextW);
-          arH = arLines.length * arLH + 16;
-        }
-        const laFont = Math.max(30, Math.round(46 * scale));
-        const laLH = Math.round(laFont * 1.4);
-        const laFontStr = `italic 700 ${laFont}px "Plus Jakarta Sans", sans-serif`;
-        ctx.font = laFontStr;
-        const laPad = Math.round(30 * scale);
-        const laLines = wrapLatinText(ctx, slide.latinText, innerTextW - laPad * 2);
-        const laBoxH = laLines.length * laLH + laPad * 2;
-        const trFont = Math.max(26, Math.round(32 * scale));
-        const trLH = Math.round(trFont * 1.42);
-        const trFontStr = `400 ${trFont}px "Plus Jakarta Sans", sans-serif`;
-        let trLines = [], trH = 0;
-        if (hasTrans) {
-          ctx.font = trFontStr;
-          trLines = wrapLatinText(ctx, '\u201C' + String(slide.translation).trim() + '\u201D', innerTextW);
-          trH = trLines.length * trLH;
-        }
-        const gapA = hasArabic ? Math.round(22 * scale) : 0;
-        const gapB = hasTrans ? Math.round(26 * scale) : 0;
-        const gapC = Math.round(28 * scale);
-        const pillH = Math.round(56 * scale);
-        const pillFont = Math.max(26, Math.round(30 * scale));
-        const bottomPad = Math.round(34 * scale);
-        let cardH = TOP_PADDING + arH + gapA + laBoxH + gapB + trH + gapC + pillH + bottomPad;
-        let extraPad = 0;
-        if (cardH < MIN_CARD_H) { extraPad = (MIN_CARD_H - cardH) / 2; cardH = MIN_CARD_H; }
-        L = { scale, arFont, arLH, arLines, arH, laFont, laLH, laFontStr, laLines, laBoxH, laPad, trFont, trLH, trFontStr, trLines, trH, gapA, gapB, gapC, pillH, pillFont, cardH, extraPad };
-        if (cardH <= MAX_TOTAL_H) break;
+        L = computeDoaLayout(ctx, slide, scale);
+        if (L.cardH <= DOA_MAX_H) break;
         scale -= 0.04;
       }
 
-      const cardY = Math.max(SAFE_TOP, SAFE_TOP + (MAX_TOTAL_H - L.cardH) / 2);
-      beginFit(ctx, slideIndex, L.cardH, SAFE_TOP, MAX_TOTAL_H);
+      const cardY = Math.max(DOA_SAFE_TOP, DOA_SAFE_TOP + (DOA_MAX_H - L.cardH) / 2);
+      beginFit(ctx, slideIndex, L.cardH, DOA_SAFE_TOP, DOA_MAX_H); // jaring terakhir: tidak pernah ada teks keluar kartu
 
-      // Kartu zamrud + label
       ctx.save();
       const g = ctx.createLinearGradient(cardX, cardY, cardX + cardW, cardY + L.cardH);
       g.addColorStop(0, '#1B3F2D'); g.addColorStop(0.5, '#153224'); g.addColorStop(1, '#10261B');
@@ -3205,7 +3271,7 @@ Format JSON wajib:
       ctx.lineWidth = 2;
       drawRoundRect(ctx, cardX + 14, cardY + 14, cardW - 28, L.cardH - 28, 20);
       ctx.stroke();
-      const headerLabel = `\u2666  DOA ${String(slide.by || 'NABI').toUpperCase()}  \u2666`;
+      const headerLabel = `\u2666  DOA ${String(slide.by || 'NABI').toUpperCase()}${slide.tag ? ' \u2022 ' + slide.tag : ''}  \u2666`;
       ctx.font = `700 30px "Plus Jakarta Sans", sans-serif`;
       ctx.fillStyle = '#F2D16B';
       ctx.textAlign = 'center';
@@ -3220,13 +3286,12 @@ Format JSON wajib:
       ctx.stroke();
       ctx.restore();
 
-      let curY = cardY + TOP_PADDING + L.extraPad;
+      let curY = cardY + DOA_TOP_PADDING + L.extraPad;
 
-      // Arab (RTL)
-      if (hasArabic) {
+      if (L.hasAr) {
         ctx.save();
         ctx.direction = 'rtl';
-        ctx.font = `700 ${L.arFont}px "Amiri", serif`;
+        ctx.font = `700 ${L.fs}px "Amiri", serif`;
         ctx.fillStyle = '#FCFBF7';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'top';
@@ -3235,26 +3300,26 @@ Format JSON wajib:
         curY += L.arH + L.gapA;
       }
 
-      // Latin: kotak sorotan emas
-      ctx.save();
-      const boxX = cardX + 48;
-      const boxW = cardW - 96;
-      ctx.fillStyle = 'rgba(242, 209, 107, 0.14)';
-      drawRoundRect(ctx, boxX, curY, boxW, L.laBoxH, 22);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(242, 209, 107, 0.7)';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.font = L.laFontStr;
-      ctx.fillStyle = '#F2D16B';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'top';
-      L.laLines.forEach((line, i) => ctx.fillText(line, centerX, curY + L.laPad + i * L.laLH, boxW - L.laPad * 2));
-      ctx.restore();
-      curY += L.laBoxH + L.gapB;
+      if (L.hasLa) {
+        ctx.save();
+        const boxX = cardX + 48, boxW = cardW - 96;
+        ctx.fillStyle = 'rgba(242, 209, 107, 0.14)';
+        drawRoundRect(ctx, boxX, curY, boxW, L.laBoxH, 22);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(242, 209, 107, 0.7)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.font = L.laFontStr;
+        ctx.fillStyle = '#F2D16B';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        L.laLines.forEach((line, i) => ctx.fillText(line, centerX, curY + L.laPad + i * L.laLH, boxW - L.laPad * 2));
+        ctx.restore();
+        curY += L.laBoxH;
+      }
+      curY += L.gapB;
 
-      // Arti
-      if (hasTrans) {
+      if (L.hasTr) {
         ctx.save();
         ctx.font = L.trFontStr;
         ctx.fillStyle = '#E8EFEA';
@@ -3266,7 +3331,6 @@ Format JSON wajib:
       }
       curY += L.gapC;
 
-      // Pill sumber
       ctx.save();
       const badgeText = String(slide.sourceRef || '').trim();
       ctx.font = `700 ${L.pillFont}px "Plus Jakarta Sans", sans-serif`;
@@ -3921,7 +3985,7 @@ Format JSON wajib:
         const dd = appState.carouselData.dalil.doa || {};
         const upd = f => `appState.carouselData.dalil.doa.${f} = this.value; renderSlideToCanvas(document.getElementById('mainCarouselCanvas'), appState.currentSlideIndex);`;
         fieldsContainer.innerHTML = `
-          <div class="text-[11px] text-[#5B4A14] bg-[#FFF8E6] border border-[#E3D3A0] rounded-xl px-3 py-2">Teks Arab diambil persis dari dalil. <strong>Tulisan Latin dibuat AI</strong>, mohon cek pelafalannya sebelum dipublikasikan.</div>
+          <div class="text-[11px] text-[#5B4A14] bg-[#FFF8E6] border border-[#E3D3A0] rounded-xl px-3 py-2">${dd.latinSource === 'dataset' ? 'Teks Arab dan <strong>tulisan Latin diambil dari dataset (HadeethEnc)</strong>, ejaan mengikuti sumber.' : 'Teks Arab diambil persis dari dalil. <strong>Tulisan Latin dibuat AI</strong>, mohon cek pelafalannya sebelum dipublikasikan.'}</div>
           <div>
             <label class="block text-[11px] font-bold text-[#163020] mb-1">Dibaca oleh</label>
             <input type="text" value="${escapeHtml(dd.by || '')}" oninput="${upd('by')}" class="w-full rounded-xl bg-white border border-[#D4CCB8] px-3 py-2 text-xs text-[#163020]" />
@@ -4012,7 +4076,7 @@ Format JSON wajib:
         if (slide.kind === 'cover') slug = 'cover';
         else if (slide.kind === 'point') slug = `poin-${slide.pointIndex + 1}`;
         else if (slide.kind === 'dalil') slug = slide.part ? 'dalil-' + slide.part : 'dalil';
-        else if (slide.kind === 'doa') slug = 'doa';
+        else if (slide.kind === 'doa') slug = slide.slug || 'doa';
         else if (slide.kind === 'recap') slug = 'rangkuman';
         else if (slide.kind === 'closing') slug = 'penutup';
 
@@ -4355,7 +4419,7 @@ Format JSON wajib:
         if (slide.kind === 'cover') slug = 'cover';
         else if (slide.kind === 'point') slug = `poin-${slide.pointIndex + 1}`;
         else if (slide.kind === 'dalil') slug = slide.part ? 'dalil-' + slide.part : 'dalil';
-        else if (slide.kind === 'doa') slug = 'doa';
+        else if (slide.kind === 'doa') slug = slide.slug || 'doa';
         else if (slide.kind === 'recap') slug = 'rangkuman';
         else if (slide.kind === 'closing') slug = 'penutup';
 
@@ -4486,7 +4550,7 @@ function getTemplateInstruction() { const v = document.getElementById('selectSto
 try {(function () {
   const $ = id => document.getElementById(id);
   const PK = 'noorslide_preset_v1';
-  const slug = s => s.kind === 'point' ? 'poin-' + (s.pointIndex + 1) : (s.kind === 'dalil' && s.part ? 'dalil-' + s.part : ({ cover: 'cover', dalil: 'dalil', doa: 'doa', recap: 'rangkuman', closing: 'penutup' }[s.kind] || 'slide'));
+  const slug = s => s.kind === 'doa' ? (s.slug || 'doa') : s.kind === 'point' ? 'poin-' + (s.pointIndex + 1) : (s.kind === 'dalil' && s.part ? 'dalil-' + s.part : ({ cover: 'cover', dalil: 'dalil', doa: 'doa', recap: 'rangkuman', closing: 'penutup' }[s.kind] || 'slide'));
   const quranEntry = () => { const d = appState.carouselData.dalil || {}; return DALIL.all.find(e => e.t === 'Q' && e.ref === d.sourceRef); };
   const quranNote = () => { const e = quranEntry(); if (!e) return ''; return [e.ref + ' — sumber: QuranEnc.com, versi ' + e.ver, e.fn ? 'Catatan kaki:\n' + e.fn : ''].filter(Boolean).join('\n'); };
   window.addEventListener('DOMContentLoaded', () => {
