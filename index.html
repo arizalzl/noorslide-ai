@@ -1294,12 +1294,12 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
       } catch { return q; }
     }
 
-    async function pickByAI(topic, groups, task) {
+    async function pickByAI(topic, groups, task, extra = '') {
       // groups: [{slot, entries}] -> hasil [{key, hookTitle, category, topicPrompt}] per slot
       const body = groups.map(g => `### ${g.slot}\n${candText(g.entries)}`).join('\n\n');
       const r = await callGeminiWithFallback({
         systemPrompt: `Anda kurator konten dakwah. ${GUARD}\n${STRICT_SCHOLARLY_GUARDRAILS}`,
-        userPrompt: `Konteks: ${topic}\nUntuk SETIAP bagian di bawah, pilih ${groups[0].count} key paling relevan & menyentuh hati.\n\n${body}\n\nFormat JSON: {"picks":[{"slot":"nama bagian","key":"...","hookTitle":"judul hook maks 65 karakter","category":"TAUHID (AKIDAH)|FIQIH|TASAWUF (AKHLAK)","topicPrompt":"topik carousel"}]}`,
+        userPrompt: `Konteks: ${topic}\nUntuk SETIAP bagian di bawah, pilih ${groups[0].count} key paling relevan & menyentuh hati.${extra ? ' ' + extra : ''}\n\n${body}\n\nFormat JSON: {"picks":[{"slot":"nama bagian","key":"...","hookTitle":"judul hook maks 65 karakter","category":"TAUHID (AKIDAH)|FIQIH|TASAWUF (AKHLAK)","topicPrompt":"topik carousel"}]}`,
         task
       });
       return Array.isArray(r?.picks) ? r.picks : [];
@@ -1369,40 +1369,145 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
       return { by: String(r.by || 'Nabi Muhammad SAW').trim(), arabic, latin: latinFinal, translation: tr, latinSource };
     }
 
+    // ===== REKOMENDASI HARIAN: peristiwa Hijriah, bank tema, dan riwayat anti-ulang =====
+    // Data peristiwa disusun manual dari sirah/tarikh yang masyhur. Tanggal sebagian peristiwa diperselisihkan ulama
+    // (lihat kolom n). Tambah/ubah peristiwa dengan mengedit array ISLAMIC_EVENTS: m=bulan(1-12), d=tanggal | [dari,sampai] | null (satu bulan penuh).
+    const ISLAMIC_EVENTS = [{"m": 1, "d": 1, "k": "sejarah", "t": "Awal Tahun Hijriah. Kalender Hijriah ditetapkan di masa Khalifah Umar bin Khattab r.a. dengan peristiwa hijrah sebagai patokan tahun", "q": "berhijrah beriman berjihad jalan allah bulan muharram puasa bulan allah", "n": ""}, {"m": 1, "d": 9, "k": "puasa", "t": "Tasu'a: puasa sunnah hari kesembilan Muharram", "q": "puasa kesembilan asyura tahun depan", "n": ""}, {"m": 1, "d": 10, "k": "nabi", "t": "Hari Asyura: Allah menyelamatkan Nabi Musa a.s. dan Bani Israil dari Firaun; Nabi ﷺ berpuasa dan menganjurkannya", "q": "puasa asyura musa firaun bani israil diselamatkan", "n": ""}, {"m": 3, "d": 12, "k": "sirah", "t": "Kelahiran Nabi Muhammad ﷺ (Senin, Tahun Gajah)", "q": "senin dilahirkan wahyu diturunkan teladan yang baik rasulullah rahmat bagi semesta alam", "n": "Pendapat yang masyhur 12 Rabiul Awal; sebagian ulama sejarah menyebut tanggal lain (mis. 8 atau 9)."}, {"m": 3, "d": 12, "k": "sirah", "t": "Nabi ﷺ tiba di Madinah dalam hijrah (tahun 1 H)", "q": "hijrah madinah abu bakar gua tsur jangan bersedih allah bersama kita", "n": "Menurut Ibnu Ishaq 12 Rabiul Awal; ada yang menyebut tiba di Quba pada 8 Rabiul Awal."}, {"m": 3, "d": 12, "k": "sirah", "t": "Wafatnya Nabi Muhammad ﷺ (Senin, 11 H)", "q": "muhammad hanyalah seorang rasul sebelumnya telah berlalu rasul rasul wafat", "n": "Pendapat jumhur 12 Rabiul Awal; ada riwayat lain."}, {"m": 5, "d": null, "k": "sirah", "t": "Perang Mu'tah (Jumadil Awal 8 H): Zaid bin Haritsah, Ja'far bin Abi Thalib, dan Abdullah bin Rawahah gugur sebagai panglima", "q": "zaid bin haritsah jafar bin abi thalib abdullah bin rawahah syahid panglima", "n": "Bulan terjadinya peristiwa; tanggal pastinya tidak dicatat di sini."}, {"m": 6, "d": 22, "k": "sejarah", "t": "Wafatnya Khalifah Abu Bakar ash-Shiddiq r.a. (13 H)", "q": "abu bakar ash shiddiq gua jangan bersedih allah bersama kita sahabat", "n": "Sebagian riwayat menyebut 21 atau 22 Jumadil Akhir."}, {"m": 7, "d": null, "k": "ibadah", "t": "Rajab termasuk empat bulan haram (mulia)", "q": "empat bulan haram jumlah bulan di sisi allah dua belas bulan janganlah menzalimi dirimu", "n": ""}, {"m": 7, "d": null, "k": "sirah", "t": "Hijrah pertama kaum muslimin ke Habasyah (Rajab tahun ke-5 kenabian)", "q": "berhijrah karena allah setelah dizalimi tempat yang baik", "n": "Menurut riwayat Ibnu Sa'd; bulan terjadinya, bukan tanggal pasti."}, {"m": 7, "d": null, "k": "sirah", "t": "Persiapan Perang Tabuk (Rajab 9 H)", "q": "berangkatlah kamu baik dalam keadaan ringan maupun berat berjihadlah dengan harta dan jiwa", "n": "Bulan terjadinya peristiwa; tanggal pastinya tidak dicatat di sini."}, {"m": 7, "d": 27, "k": "sirah", "t": "Isra' Mi'raj Nabi ﷺ: perjalanan malam ke Masjidil Aqsha dan naik ke langit, di mana shalat lima waktu disyariatkan", "q": "maha suci allah yang memperjalankan hamba nya pada malam hari dari masjidil haram ke masjidil aqsha shalat lima waktu", "n": "Tanggal dan bulan Isra' Mi'raj diperselisihkan; 27 Rajab adalah pendapat yang masyhur di masyarakat."}, {"m": 7, "d": 27, "k": "sejarah", "t": "Shalahuddin al-Ayyubi membebaskan Baitul Maqdis (27 Rajab 583 H / 1187 M)", "q": "masjidil aqsha baitul maqdis", "n": ""}, {"m": 8, "d": 15, "k": "sirah", "t": "Pemindahan arah kiblat dari Baitul Maqdis ke Ka'bah (2 H)", "q": "palingkanlah wajahmu ke arah masjidil haram kiblat baitul maqdis", "n": "Sebagian riwayat menyebut bulan Rajab; 15 Sya'ban adalah pendapat yang masyhur."}, {"m": 8, "d": 15, "k": "puasa", "t": "Pertengahan Sya'ban: Nabi ﷺ memperbanyak puasa di bulan Sya'ban", "q": "sya ban puasa paling banyak bulan sya ban", "n": "Keutamaan khusus malam Nisfu Sya'ban dan amalan tertentu padanya diperselisihkan ulama; hindari klaim pahala khusus."}, {"m": 8, "d": null, "k": "ibadah", "t": "Puasa Ramadhan mulai diwajibkan (Sya'ban 2 H)", "q": "diwajibkan atas kamu berpuasa sebagaimana diwajibkan atas orang sebelum kamu", "n": "Bulan terjadinya peristiwa; tanggal pastinya tidak dicatat di sini."}, {"m": 9, "d": [1, 30], "k": "ibadah", "t": "Bulan Ramadhan: bulan diturunkannya Al-Qur'an dan diwajibkannya puasa", "q": "bulan ramadhan diturunkan al quran puasa", "n": ""}, {"m": 9, "d": 10, "k": "sirah", "t": "Wafatnya Khadijah binti Khuwailid r.a., istri Nabi ﷺ (tahun ke-10 kenabian)", "q": "khadijah wanita terbaik jibril salam", "n": "Pendapat yang masyhur 10 Ramadhan; ada riwayat lain."}, {"m": 9, "d": 17, "k": "sirah", "t": "Nuzulul Qur'an: wahyu pertama turun di Gua Hira", "q": "iqra bacalah dengan nama tuhanmu yang menciptakan gua hira wahyu pertama", "n": "Tanggal peristiwa diperselisihkan; ini pendapat yang masyhur."}, {"m": 9, "d": 17, "k": "sirah", "t": "Perang Badar (2 H): kemenangan kaum muslimin yang jumlahnya sedikit", "q": "allah telah menolong kamu dalam perang badar padahal kamu dalam keadaan lemah", "n": ""}, {"m": 9, "d": 20, "k": "sirah", "t": "Fathu Makkah (8 H): Nabi ﷺ memasuki Makkah", "q": "pertolongan allah dan kemenangan kebenaran telah datang dan yang batil telah lenyap", "n": "Pendapat yang masyhur 20 Ramadhan; ada riwayat lain."}, {"m": 9, "d": [21, 30], "k": "ibadah", "t": "Sepuluh hari terakhir Ramadhan: i'tikaf dan mencari Lailatul Qadar", "q": "lailatul qadar malam kemuliaan i tikaf sepuluh hari terakhir", "n": "Malam ganjil dimulai sejak maghrib sebelum tanggal ganjil."}, {"m": 9, "d": 25, "k": "sejarah", "t": "Pertempuran Ain Jalut (658 H): pasukan muslimin menghentikan serbuan Mongol", "q": "jika kamu menolong agama allah niscaya dia akan menolongmu dan meneguhkan kedudukanmu", "n": "Menurut mayoritas sejarawan 25 Ramadhan 658 H."}, {"m": 10, "d": 1, "k": "ibadah", "t": "Idul Fitri: takbir, shalat Id, dan zakat fitrah", "q": "mencukupkan bilangan bertakbir mengagungkan allah zakat fitrah", "n": "Hari ini diharamkan berpuasa."}, {"m": 10, "d": [2, 30], "k": "puasa", "t": "Puasa sunnah enam hari di bulan Syawal", "q": "puasa ramadhan kemudian diikuti enam hari syawal", "n": ""}, {"m": 10, "d": 7, "k": "sirah", "t": "Perang Uhud (3 H)", "q": "janganlah kamu bersikap lemah dan janganlah bersedih hati uhud", "n": "Pendapat yang masyhur 7 Syawal; ada riwayat lain."}, {"m": 10, "d": 13, "k": "sejarah", "t": "Kelahiran Imam al-Bukhari, penyusun Shahih al-Bukhari (13 Syawal 194 H)", "q": "menuntut ilmu jalan surga menyampaikan dariku walau satu ayat", "n": "Tanggal kelahiran yang masyhur dalam kitab-kitab tarajim."}, {"m": 10, "d": null, "k": "sirah", "t": "Rasulullah ﷺ menikahi Aisyah r.a. pada bulan Syawal", "q": "rasulullah menikahiku pada bulan syawal", "n": ""}, {"m": 10, "d": null, "k": "sirah", "t": "Perang Hunain dan Thaif (Syawal 8 H)", "q": "pada peperangan hunain ketika jumlahmu yang besar membanggakan kamu", "n": "Bulan terjadinya peristiwa; tanggal pastinya tidak dicatat di sini."}, {"m": 10, "d": null, "k": "sirah", "t": "Perang Khandaq/Ahzab (sekitar Syawal 5 H)", "q": "tatkala orang orang mukmin melihat golongan golongan yang bersekutu mereka berkata inilah yang dijanjikan allah", "n": "Sebagian riwayat menyebut Dzulqa'dah."}, {"m": 11, "d": null, "k": "ibadah", "t": "Dzulqa'dah termasuk empat bulan haram (mulia)", "q": "empat bulan haram jumlah bulan di sisi allah dua belas bulan janganlah menzalimi dirimu", "n": ""}, {"m": 11, "d": null, "k": "sirah", "t": "Perjanjian Hudaibiyah (Dzulqa'dah 6 H)", "q": "sesungguhnya kami telah memberikan kepadamu kemenangan yang nyata baiat di bawah pohon allah ridha", "n": "Bulan terjadinya peristiwa; tanggal pastinya tidak dicatat di sini."}, {"m": 11, "d": null, "k": "ibadah", "t": "Umrah-umrah Nabi ﷺ dilaksanakan pada bulan Dzulqa'dah", "q": "umrah rasulullah", "n": ""}, {"m": 11, "d": 25, "k": "sirah", "t": "Nabi ﷺ berangkat dari Madinah untuk Haji Wada' (10 H)", "q": "ambillah dariku manasik haji", "n": "Menurut Ibnu Hazm dan Ibnu Hajar; ada riwayat lain."}, {"m": 12, "d": [1, 9], "k": "ibadah", "t": "Sepuluh hari pertama Dzulhijjah: amal saleh paling dicintai Allah", "q": "hari hari sepuluh amal saleh lebih dicintai allah", "n": ""}, {"m": 12, "d": 9, "k": "puasa", "t": "Hari Arafah: puasa sunnah bagi yang tidak berhaji dan wukuf di Arafah", "q": "puasa hari arafah menghapus dosa setahun sebelumnya dan setahun sesudahnya", "n": ""}, {"m": 12, "d": 9, "k": "sirah", "t": "Turunnya ayat penyempurnaan agama di Arafah saat Haji Wada'", "q": "hari ini telah kusempurnakan untukmu agamamu dan telah kucukupkan nikmatku", "n": ""}, {"m": 12, "d": 10, "k": "nabi", "t": "Idul Adha: teladan keteguhan Nabi Ibrahim a.s. dan Nabi Ismail a.s. dalam ketaatan", "q": "ibrahim aku melihat dalam mimpi bahwa aku menyembelihmu ismail sabar", "n": ""}, {"m": 12, "d": 10, "k": "ibadah", "t": "Idul Adha: shalat Id dan berkurban", "q": "shalatlah karena tuhanmu dan berkurbanlah daging kurban takwa kamu yang dapat mencapai allah", "n": "Hari ini diharamkan berpuasa."}, {"m": 12, "d": 10, "k": "sirah", "t": "Khutbah Wada' Nabi ﷺ di Mina", "q": "darah harta dan kehormatan kalian haram atas kalian hari ini bulan ini negeri ini", "n": ""}, {"m": 12, "d": [11, 13], "k": "ibadah", "t": "Hari Tasyrik: hari makan, minum, dan dzikir kepada Allah", "q": "hari tasyrik makan minum dzikir kepada allah berdzikirlah kepada allah pada hari yang berbilang", "n": "Hari ini diharamkan berpuasa."}, {"m": 12, "d": 18, "k": "sejarah", "t": "Wafatnya Khalifah Utsman bin Affan r.a. (35 H)", "q": "malaikat malu kepada utsman malu cabang iman", "n": "Pendapat yang masyhur 18 Dzulhijjah; ada riwayat 17 Dzulhijjah."}, {"m": 12, "d": 26, "k": "sejarah", "t": "Khalifah Umar bin Khattab r.a. ditikam saat shalat Subuh (23 H), lalu wafat beberapa hari kemudian", "q": "umar bin khattab", "n": "Menurut Ibnu Katsir sekitar 26 Dzulhijjah."}];
+    const MONTH_FALLBACK = [{"t": "Muharram, bulan Allah yang mulia: puasa terbaik setelah Ramadhan", "q": "bulan allah muharram puasa bulan haram"}, {"t": "Safar: meluruskan keyakinan bahwa tidak ada kesialan pada bulan tertentu", "q": "thiyarah sial penularan hamah shafar tawakal"}, {"t": "Rabiul Awal: meneladani akhlak Rasulullah ﷺ", "q": "teladan yang baik rasulullah shalawat akhlak"}, {"t": "Amalan harian: istiqamah walau sedikit", "q": "amal yang paling dicintai allah yang terus menerus walaupun sedikit istiqamah"}, {"t": "Amalan harian: istiqamah walau sedikit", "q": "amal yang paling dicintai allah yang terus menerus walaupun sedikit istiqamah"}, {"t": "Amalan harian: istiqamah walau sedikit", "q": "amal yang paling dicintai allah yang terus menerus walaupun sedikit istiqamah"}, {"t": "Rajab: bulan haram, jaga diri dari kezaliman", "q": "empat bulan haram janganlah menzalimi dirimu"}, {"t": "Sya'ban: bulan persiapan menuju Ramadhan", "q": "sya ban puasa paling banyak bulan sya ban"}, {"t": "Ramadhan: bulan puasa, Al-Qur'an, dan ampunan", "q": "bulan ramadhan puasa al quran ampunan"}, {"t": "Syawal: menjaga amal setelah Ramadhan", "q": "puasa ramadhan kemudian diikuti enam hari syawal istiqamah"}, {"t": "Dzulqa'dah: bulan haram, bersiap menuju haji", "q": "empat bulan haram haji umrah karena allah"}, {"t": "Dzulhijjah: bulan haji dan amal saleh", "q": "haji umrah amal saleh dzulhijjah"}];
+    const THEME_BANK = {"daily-1": ["iman tauhid tawakal takdir syukur", "allah esa bergantung yakin rezeki", "rahmat allah ampunan luas pengasih penyayang", "takut kepada allah harapan rahmat", "beriman kepada allah malaikat kitab rasul hari akhir", "penciptaan langit bumi tanda kebesaran allah", "cukuplah allah menjadi penolong tawakal", "syirik menyekutukan allah ikhlas", "ketetapan allah takdir ujian kesabaran", "surga neraka hari kiamat hisab amal", "mengingat kematian akhirat dunia sementara", "hidayah petunjuk allah memberi", "cinta kepada allah dan rasul nya", "keesaan allah hanya kepada nya beribadah", "allah mengetahui yang tersembunyi mengawasi"], "daily-2": ["shalat puasa zakat halal haram wudhu", "sedekah jual beli hutang amanah", "shalat berjamaah masjid khusyuk", "zakat harta fakir miskin", "puasa sahur berbuka", "haji umrah ka bah thawaf", "wudhu bersuci kebersihan", "jual beli jujur riba", "hutang piutang melunasi", "suami istri nafkah pernikahan", "makanan halal baik minuman", "adab masjid adzan iqamah", "shalat malam tahajud witir", "shalat jumat khutbah", "wasiat warisan keadilan"], "daily-3": ["sabar ikhlas jujur sombong hati", "akhlak lisan tetangga maaf marah", "malu rendah hati tawadhu", "dengki iri hasad sombong", "senyum menolong sesama muslim", "menjaga lisan ghibah dusta", "menepati janji amanah", "memaafkan menahan amarah", "berbuat baik kepada tetangga tamu", "kasih sayang menyayangi", "bersyukur nikmat berterima kasih", "qanaah zuhud dunia", "riya amal ikhlas niat", "berbaik sangka prasangka", "persaudaraan saling mencintai"], "daily-4": ["keluarga orang tua ilmu waktu teman", "doa taubat dzikir ibadah bahagia", "berbakti kepada orang tua ibu ayah", "menuntut ilmu ulama belajar", "memanfaatkan waktu sehat luang", "teman saleh pergaulan", "istighfar taubat dosa ampunan", "dzikir mengingat allah hati tenang", "anak mendidik keluarga pasangan", "musibah sakit ujian pahala", "sedekah infak berbagi", "menyambung silaturahim kerabat", "tolong menolong dalam kebaikan takwa", "berdoa memohon kepada allah", "bekerja mencari rezeki halal"]};
+    const EVENT_KIND = { nabi: '📜 Kisah Nabi', sirah: '🕌 Sirah Nabawiyah', ibadah: '🤲 Amalan', puasa: '🌙 Puasa', sejarah: '🏛️ Sejarah Islam', tema: '💡 Tema' };
+
+    function getIslamicEventsFor(h, weekday) {
+      const out = [];
+      ISLAMIC_EVENTS.forEach(e => {
+        if (e.m !== h.monthNumber) return;
+        if (e.d == null) out.push(Object.assign({ scope: 'bulan' }, e));
+        else if (Array.isArray(e.d) ? (h.day >= e.d[0] && h.day <= e.d[1]) : e.d === h.day) out.push(Object.assign({ scope: 'tanggal' }, e));
+      });
+      const noFast = (h.monthNumber === 9) || (h.monthNumber === 10 && h.day === 1) || (h.monthNumber === 12 && h.day >= 10 && h.day <= 13);
+      if (!noFast) {
+        if ([13, 14, 15].includes(h.day)) out.push({ scope: 'rutin', k: 'puasa', t: 'Ayyamul Bidh: puasa sunnah tanggal 13, 14, 15 setiap bulan Hijriah', q: 'puasa tiga hari setiap bulan', n: '' });
+        if (weekday === 1 || weekday === 4) out.push({ scope: 'rutin', k: 'puasa', t: 'Puasa sunnah Senin dan Kamis', q: 'puasa hari senin dan kamis amal diperlihatkan', n: '' });
+      }
+      if (weekday === 5) out.push({ scope: 'rutin', k: 'ibadah', t: 'Hari Jumat: sebaik-baik hari; memperbanyak shalawat dan amal kebaikan', q: 'hari jumat sebaik baik hari shalawat', n: '' });
+      if (!out.some(e => e.scope === 'tanggal' || e.scope === 'bulan')) {
+        const f = MONTH_FALLBACK[(h.monthNumber || 1) - 1] || MONTH_FALLBACK[3];
+        out.push({ scope: 'tema', k: 'tema', t: f.t, q: f.q, n: 'Tidak ada peristiwa bertanggal pasti yang tercatat pada tanggal ini; memakai tema bulan/amalan umum.' });
+      }
+      const rank = { tanggal: 0, bulan: 2, rutin: 3, tema: 4 };
+      const rk = e => (e.scope === 'tanggal' && Array.isArray(e.d)) ? 1 : rank[e.scope]; // peristiwa tepat di tanggal ini lebih dulu, lalu rentang tanggal
+      return out.map((e, i) => [rk(e), i, e]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]);
+    }
+
+    // Riwayat dalil yang pernah direkomendasikan (disimpan di browser) supaya tidak berulang
+    const REC_HISTORY_KEY = 'noorslide_rec_history_v1';
+    const REC_HISTORY_MAX = 600;
+    function loadRecHistory() { try { const a = JSON.parse(localStorage.getItem(REC_HISTORY_KEY) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+    function saveRecHistory(keys) { try { localStorage.setItem(REC_HISTORY_KEY, JSON.stringify(keys.slice(-REC_HISTORY_MAX))); } catch (e) {} }
+
+    // Ambil kandidat: skor kata kunci -> kolam teratas (pool) -> diacak -> ambil perType. Kolam besar + acak = variasi tiap muat.
+    function sampleCandidates(query, opt = {}) {
+      const perType = opt.perType || 4, pool = opt.pool || 24, exclude = opt.exclude || new Set();
+      const qt = toks(query);
+      const scored = { Q: [], H: [] };
+      for (const e of DALIL.all) {
+        if (exclude.has(e.key)) continue;
+        const sc = qt.reduce((a, w) => a + (e.hay.split(w).length - 1), 0);
+        if (sc > 0) scored[e.t].push([sc, e]);
+      }
+      const take = arr => {
+        const top = arr.sort((a, b) => b[0] - a[0]).slice(0, pool).map(x => x[1]);
+        for (let i = top.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [top[i], top[j]] = [top[j], top[i]]; }
+        return top.slice(0, perType);
+      };
+      return [...take(scored.Q), ...take(scored.H)];
+    }
+
+    async function pickMomentumByAI(h, events, cands, tagOf) {
+      const evText = events.map((e, i) => `${i + 1}. [${EVENT_KIND[e.k] || e.k}] ${e.t}${e.n ? ` (catatan: ${e.n})` : ''}`).join('\n');
+      const body = cands.map(e => `[${e.key}] ${e.t === 'Q' ? 'Ayat' : 'Hadits'} ${e.ref} (terkait peristiwa no. ${tagOf.get(e.key) + 1}): ${e.tr.slice(0, 200)}`).join('\n');
+      const r = await callGeminiWithFallback({
+        systemPrompt: `Anda kurator konten dakwah. ${GUARD}\n${STRICT_SCHOLARLY_GUARDRAILS}`,
+        userPrompt: `Hari ini ${h.formatted} (${h.weekdayName}). Peristiwa dan amalan islami pada tanggal ini:\n${evText}\n\nPilih 1 key dari kandidat yang isinya PALING nyambung dengan salah satu peristiwa/amalan di atas (isi teks dalil harus benar-benar relevan, bukan sekadar memuat kata kunci). Bila ada beberapa peristiwa, pilih yang dalilnya paling kuat dan menyentuh hati. Jangan menambah fakta sejarah di luar daftar peristiwa; hookTitle cukup mengaitkan peristiwa dengan pelajaran dari teks dalil.\n\nKandidat:\n${body}\n\nFormat JSON: {"pick":{"key":"...","eventIndex":nomor peristiwa (angka),"hookTitle":"maks 65 karakter","category":"TAUHID (AKIDAH)|FIQIH|TASAWUF (AKHLAK)","topicPrompt":"topik carousel"}}`,
+        task: 'Memilih dalil momentum Hijriah'
+      });
+      return r && r.pick ? r.pick : null;
+    }
+
     async function fetchDailyFiveRecommendations() {
       if (appState.isLoadingDaily) return;
       appState.isLoadingDaily = true;
       renderDailyRecommendationsSkeleton();
       const h = appState.hijriInfo;
       const rnd = a => a[Math.floor(Math.random() * a.length)];
-      const slots = [
-        { slot: 'momentum', q: `${h.weekdayName} ${h.monthName} puasa sunnah amalan keutamaan waktu`, cat: 'TASAWUF (AKHLAK)' },
-        { slot: 'daily-1', q: rnd(['iman tauhid tawakal takdir syukur', 'allah esa bergantung yakin rezeki']), cat: 'TAUHID (AKIDAH)' },
-        { slot: 'daily-2', q: rnd(['shalat puasa zakat halal haram wudhu', 'sedekah jual beli hutang amanah']), cat: 'FIQIH' },
-        { slot: 'daily-3', q: rnd(['sabar ikhlas jujur sombong hati', 'akhlak lisan tetangga maaf marah']), cat: 'TASAWUF (AKHLAK)' },
-        { slot: 'daily-4', q: rnd(['keluarga orang tua ilmu waktu teman', 'doa taubat dzikir ibadah bahagia']), cat: 'TASAWUF (AKHLAK)' }
-      ];
+      const shuffle = a => a.map(x => [Math.random(), x]).sort((p, q) => p[0] - q[0]).map(x => x[1]);
       try {
         await loadDalilData();
-        const used = new Set();
+        const history = loadRecHistory();
+        const hist = new Set(history);
+        const hasKey = appState.apiKey.trim();
+
+        // ---- 1) MOMENTUM: semua peristiwa/amalan pada tanggal Hijriah ini ----
+        const events = getIslamicEventsFor(h, new Date().getDay());
+        const focusEvents = events.slice(0, 6);
+        const tagOf = new Map(); const mCands = [];
+        const addCands = (list, idx) => list.forEach(e => { if (!tagOf.has(e.key)) { tagOf.set(e.key, idx); mCands.push(e); } });
+        focusEvents.forEach((e, i) => addCands(sampleCandidates(e.q, { perType: 3, pool: 12, exclude: hist }), i));
+        if (mCands.length < 2) focusEvents.forEach((e, i) => addCands(sampleCandidates(e.q, { perType: 3, pool: 12 }), i)); // riwayat habis: izinkan ulang
+        if (!mCands.length) addCands(sampleCandidates('puasa amalan keutamaan waktu', { perType: 4, pool: 20, exclude: hist }), 0);
+
+        // ---- 2) 4 DALIL HARIAN: bank tema luas + kolam acak + hindari riwayat ----
+        const slots = [
+          { slot: 'daily-1', cat: 'TAUHID (AKIDAH)' }, { slot: 'daily-2', cat: 'FIQIH' },
+          { slot: 'daily-3', cat: 'TASAWUF (AKHLAK)' }, { slot: 'daily-4', cat: 'TASAWUF (AKHLAK)' }
+        ];
         const groups = slots.map(s => {
-          const c = searchLocal(s.q, 4).filter(e => !used.has(e.key)).slice(0, 8);
-          return { slot: s.slot, entries: c, count: 1 };
+          const q = shuffle(THEME_BANK[s.slot]).slice(0, 2).join(' ');
+          let c = sampleCandidates(q, { perType: 5, pool: 30, exclude: hist });
+          if (c.length < 4) c = sampleCandidates(q, { perType: 5, pool: 30 });
+          return { slot: s.slot, entries: c.slice(0, 10), count: 1 };
         });
-        let picks = [];
-        if (appState.apiKey.trim()) {
-          try { picks = await pickByAI(`Momentum Hijriah ${h.formatted}, hari ${h.weekdayName}`, groups, 'Memilih 5 rekomendasi dalil'); } catch { /* fallback lokal */ }
+
+        let mPick = null, picks = [];
+        if (hasKey) {
+          const [a, b] = await Promise.allSettled([
+            mCands.length ? pickMomentumByAI(h, focusEvents, mCands, tagOf) : Promise.resolve(null),
+            pickByAI(`Rekomendasi harian ${h.formatted}`, groups, 'Memilih 4 rekomendasi dalil', 'Utamakan dalil yang spesifik, jarang dikutip, dan menyentuh; hindari dalil yang terlalu umum.')
+          ]);
+          if (a.status === 'fulfilled') mPick = a.value;
+          if (b.status === 'fulfilled') picks = b.value;
         }
-        const items = slots.map((s, i) => {
+
+        const items = []; const used = new Set();
+        // momentum
+        let mEntry = mPick && mCands.find(e => e.key === mPick.key);
+        if (!mEntry && mCands.length) mEntry = rnd(mCands);
+        if (mEntry) {
+          used.add(mEntry.key);
+          let idx = Number.isInteger(mPick && mPick.eventIndex) ? mPick.eventIndex - 1 : tagOf.get(mEntry.key);
+          if (!(idx >= 0 && idx < focusEvents.length)) idx = tagOf.get(mEntry.key) || 0;
+          const fe = focusEvents[idx];
+          items.push(entryToItem(mEntry, {
+            category: (mPick && mPick.category) || 'TASAWUF (AKHLAK)',
+            hookTitle: (mPick && mPick.hookTitle) || fe.t,
+            topicPrompt: `${fe.t}. Ambil pelajaran hanya dari teks dalil.`.slice(0, 220)
+          }, 'rec-1', {
+            type: 'momentum', momentumBadge: `${h.day} ${h.monthName} • ${h.weekdayName}`,
+            momentumEvents: events.map(e => ({ t: e.t, k: e.k, n: e.n || '', scope: e.scope })), momentumFocus: fe.t
+          }));
+        }
+        // 4 harian
+        slots.forEach((s, i) => {
           const g = groups[i];
-          const p = picks.find(x => x.slot === s.slot && g.entries.some(e => e.key === x.key));
-          const e = p ? DALIL.byKey.get(p.key) : rnd(g.entries);
-          if (!e) return null;
+          const p = picks.find(x => x.slot === s.slot && g.entries.some(e => e.key === x.key) && !used.has(x.key));
+          let e = p ? DALIL.byKey.get(p.key) : null;
+          if (!e) e = rnd(g.entries.filter(x => !used.has(x.key)));
+          if (!e) return;
           used.add(e.key);
-          return entryToItem(e, { category: s.cat, ...(p || {}) }, `rec-${i + 1}`,
-            i === 0 ? { type: 'momentum', momentumBadge: `${h.day} ${h.monthName} • ${h.weekdayName}` } : { type: 'daily' });
-        }).filter(Boolean);
+          items.push(entryToItem(e, { category: s.cat, ...(p || {}) }, `rec-${items.length + 1}`, { type: 'daily' }));
+        });
         if (!items.length) throw new Error('Tidak ada dalil yang cocok di dataset.');
+        saveRecHistory([...history.filter(k => !used.has(k)), ...used]);
         appState.dailyRecommendations = items;
         const sub = document.getElementById('dailyMomentumSubtitle');
         if (sub) sub.textContent = `${h.gregorianFormatted} • ${h.formatted}`;
@@ -1414,27 +1519,28 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
       } finally { appState.isLoadingDaily = false; }
     }
 
-    async function searchDalilByTopic(topicQuery) {
+    async function searchDalilByTopic(topicQuery, label) {
       const query = (topicQuery || '').trim();
+      const shown = (label || query).trim();
       if (!query) { showToast('Ketik topik kehidupan sehari-hari yang ingin dicari terlebih dahulu.', 'warning'); return; }
       if (appState.isLoadingSearch) return;
       appState.isLoadingSearch = true;
       const container = document.getElementById('topicSearchResultsContainer');
       container.classList.remove('hidden');
-      container.innerHTML = `<div class="p-4 rounded-2xl bg-[#F7F3EB] border border-[#DED6C6] text-xs text-[#4A5D50] flex items-center gap-3"><span class="w-4 h-4 border-2 border-[#A38A48] border-t-transparent rounded-full animate-spin shrink-0"></span><span>Mencari dalil di dataset untuk <strong>"${escapeHtml(query)}"</strong>...</span></div>`;
+      container.innerHTML = `<div class="p-4 rounded-2xl bg-[#F7F3EB] border border-[#DED6C6] text-xs text-[#4A5D50] flex items-center gap-3"><span class="w-4 h-4 border-2 border-[#A38A48] border-t-transparent rounded-full animate-spin shrink-0"></span><span>Mencari dalil di dataset untuk <strong>"${escapeHtml(shown)}"</strong>...</span></div>`;
       try {
         await loadDalilData();
         const cands = searchLocal(await expandQuery(query), 8);
         if (!cands.length) throw new Error('Tidak ada dalil yang cocok. Coba kata kunci lain.');
         let picks = [];
         if (appState.apiKey.trim()) {
-          try { picks = await pickByAI(`Topik: ${query}`, [{ slot: 'hasil', entries: cands, count: 4 }], 'Memilih dalil sesuai topik'); } catch { /* fallback lokal */ }
+          try { picks = await pickByAI(`Topik: ${shown}`, [{ slot: 'hasil', entries: cands, count: 4 }], 'Memilih dalil sesuai topik'); } catch { /* fallback lokal */ }
         }
         const chosen = []; const seen = new Set();
         picks.forEach(p => { const e = DALIL.byKey.get(p.key); if (e && !seen.has(e.key)) { seen.add(e.key); chosen.push([e, p]); } });
         cands.forEach(e => { if (chosen.length < 4 && !seen.has(e.key)) { seen.add(e.key); chosen.push([e, null]); } });
         appState.searchResults = chosen.slice(0, 4).map(([e, p], i) => entryToItem(e, p, `srch-${i + 1}`));
-        renderSearchResultsList(query);
+        renderSearchResultsList(shown);
         showToast(`Ditemukan ${appState.searchResults.length} dalil dari dataset.`, 'success');
       } catch (err) {
         container.innerHTML = `<div class="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-800"><strong>Gagal mencari dalil:</strong> ${escapeHtml(err.message)}</div>`;
@@ -1761,6 +1867,18 @@ Format JSON wajib:
         ? `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#163020] text-[#F2D16B] border border-[#D4AF37]/50">🌙 Momentum Hijriah${item.momentumBadge ? ` • ${escapeHtml(item.momentumBadge)}` : ''}</span>`
         : `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#EFE8D8] text-[#163020] border border-[#C9BEA8]">🌿 Kehidupan Sehari-hari</span>`;
 
+      let evHtml = '';
+      if (isMomentum && Array.isArray(item.momentumEvents) && item.momentumEvents.length) {
+        const li = e => `<li class="text-[11px] leading-snug text-[#394B40]"><span class="font-bold">${escapeHtml(EVENT_KIND[e.k] || '')}</span> ${escapeHtml(e.t)}${e.t === item.momentumFocus ? ' <span class="px-1.5 py-0.5 rounded-full bg-[#163020] text-[#F2D16B] text-[9px] font-bold">dalil ini</span>' : ''}${e.n ? `<span class="block text-[10px] text-[#8A7235] italic">${escapeHtml(e.n)}</span>` : ''}</li>`;
+        const head = item.momentumEvents.slice(0, 4), rest = item.momentumEvents.slice(4);
+        evHtml = `<div class="mb-2.5 rounded-xl bg-[#FFF8E6] border border-[#E3D3A0] px-3 py-2">
+          <div class="text-[11px] font-bold text-[#5B4A14] mb-1">📅 Peristiwa &amp; amalan pada ${escapeHtml(item.momentumBadge || '')}</div>
+          <ul class="space-y-1">${head.map(li).join('')}</ul>
+          ${rest.length ? `<details class="mt-1"><summary class="text-[11px] font-semibold text-[#8A7235] cursor-pointer">Lihat ${rest.length} lainnya</summary><ul class="space-y-1 mt-1">${rest.map(li).join('')}</ul></details>` : ''}
+          <div class="text-[10px] text-[#8A7235] mt-1.5">Tanggal Hijriah mengikuti kalender Umm al-Qura (bisa berbeda 1 hari dengan kalender Kemenag RI). Cek tanggal peristiwa ke sumber sirah sebelum diposting.</div>
+        </div>`;
+      }
+
       const dalilBadgeClass = item.dalilType === "AL-QUR'AN"
         ? 'bg-amber-900/15 text-amber-950 border-amber-700/30'
         : 'bg-teal-900/15 text-teal-950 border-teal-700/30';
@@ -1784,6 +1902,7 @@ Format JSON wajib:
             ${escapeHtml(item.hookTitle)}
           </h3>
 
+          ${evHtml}
           <p class="font-amiri text-xl sm:text-2xl text-[#163020] text-right leading-loose bg-[#F7F3EB]/80 px-3.5 py-2 rounded-xl border border-[#EAE2D1] mb-2">
             ${escapeHtml(item.arabicText)}
           </p>
@@ -4638,28 +4757,30 @@ try {(function () {
   const $ = id => document.getElementById(id);
   const WD = ['Ahad', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
   const TH = ['Ketenangan hati dengan dzikir', 'Syukur di saat serba kurang', 'Sabar menghadapi ujian', 'Memaafkan dan melapangkan dada', 'Birrul walidain: berbakti kepada orang tua', 'Doa dan tawakal', 'Menjaga lisan dan niat'];
+  // Hijriah memakai kalender Umm al-Qura, sama dengan kartu Momentum (fallback: hitungan matematis)
+  function hijriOf(d) {
+    try {
+      const parts = new Intl.DateTimeFormat('en-u-ca-islamic-umalqura', { day: 'numeric', month: 'numeric', year: 'numeric' }).formatToParts(d);
+      const day = parseInt(parts.find(x => x.type === 'day').value, 10), mo = parseInt(parts.find(x => x.type === 'month').value, 10);
+      if (day >= 1 && day <= 30 && mo >= 1 && mo <= 12) return { day, monthNumber: mo, monthName: HIJRI_MONTHS_ID[mo - 1] };
+    } catch (e) {}
+    return computeMathematicalHijri(d);
+  }
+  const shortTag = t => String(t).split(/[:(\u2014,]|\. /)[0].trim().slice(0, 34);
+  // Rencana tiap hari diambil dari data peristiwa yang sama dengan rekomendasi Momentum (ISLAMIC_EVENTS)
   function plan(d, h) {
-    const w = d.getDay(), m = h.monthNumber, x = h.day;
-    if (m === 9) return { tag: 'Ramadhan', topic: 'Menjaga amal terbaik di bulan Ramadhan' };
-    if (m === 10 && x === 1) return { tag: 'Idul Fitri', topic: 'Makna kembali fitrah dan saling memaafkan' };
-    if (m === 12 && x === 9) return { tag: 'Hari Arafah', topic: 'Keutamaan puasa dan doa di hari Arafah' };
-    if (m === 12 && x === 10) return { tag: 'Idul Adha', topic: 'Pelajaran keikhlasan dari kisah Ibrahim' };
-    if (m === 12 && x >= 11 && x <= 13) return { tag: 'Hari Tasyriq', topic: 'Dzikir dan syukur di hari Tasyriq' };
-    if (m === 12 && x < 9) return { tag: '10 hari Dzulhijjah', topic: 'Amal shalih terbaik di awal Dzulhijjah' };
-    if (m === 1 && (x === 9 || x === 10)) return { tag: x === 9 ? "Tasu'a" : 'Asyura', topic: 'Keutamaan puasa Asyura dan hikmahnya' };
-    if (x >= 13 && x <= 15) return { tag: 'Ayyamul Bidh', topic: 'Puasa Ayyamul Bidh: tiga hari penuh cahaya' };
-    if (m === 10) return { tag: 'Syawal', topic: 'Puasa enam hari Syawal dan istiqamah setelah Ramadhan' };
-    if (w === 5) return { tag: 'Jumat', topic: 'Adab dan keutamaan hari Jumat' };
-    if (w === 1 || w === 4) return { tag: 'Puasa Senin/Kamis', topic: 'Puasa Senin-Kamis dan amalan yang diangkat' };
-    return { tag: WD[w], topic: TH[w] };
+    const w = d.getDay();
+    const evs = getIslamicEventsFor(Object.assign({ weekdayName: WD[w] }, h), w);
+    const p = evs[0], more = evs.length - 1;
+    return { tag: shortTag(p.t) + (more > 0 ? ' (+' + more + ' lainnya)' : ''), topic: p.t, q: p.q, note: p.n || '' };
   }
   const topics = [];
   function renderCal() {
     let html = ''; topics.length = 0;
     for (let i = 0; i < 7; i++) {
       const d = new Date(); d.setDate(d.getDate() + i);
-      const h = computeMathematicalHijri(d), p = plan(d, h); topics.push(p.topic);
-      html += '<div class="flex items-center gap-2 p-2.5 rounded-xl bg-[#F7F3EB] border border-[#DED6C6]"><div class="w-14 shrink-0 text-[11px] font-bold text-[#163020]">' + WD[d.getDay()] + '<br><span class="font-normal text-[#66786C]">' + d.getDate() + '/' + (d.getMonth() + 1) + '</span></div><div class="flex-1 min-w-0"><div class="text-[10px] font-bold text-[#8A6F2E]">' + h.day + ' ' + h.monthName + ' • ' + p.tag + '</div><div class="text-xs text-[#163020]">' + p.topic + '</div></div><button type="button" data-ct="' + i + '" class="shrink-0 px-3 py-1.5 rounded-lg bg-[#163020] text-[#FCFBF7] text-[11px] font-bold">Pakai</button></div>';
+      const h = hijriOf(d), p = plan(d, h); topics.push(p);
+      html += '<div class="flex items-center gap-2 p-2.5 rounded-xl bg-[#F7F3EB] border border-[#DED6C6]"><div class="w-14 shrink-0 text-[11px] font-bold text-[#163020]">' + WD[d.getDay()] + '<br><span class="font-normal text-[#66786C]">' + d.getDate() + '/' + (d.getMonth() + 1) + '</span></div><div class="flex-1 min-w-0"><div class="text-[10px] font-bold text-[#8A6F2E]">' + h.day + ' ' + h.monthName + ' • ' + escapeHtml(p.tag) + '</div><div class="text-xs text-[#163020]">' + escapeHtml(p.topic) + (p.note ? '<span class="block text-[10px] text-[#8A7235] italic">' + escapeHtml(p.note) + '</span>' : '') + '</div></div><button type="button" data-ct="' + i + '" class="shrink-0 px-3 py-1.5 rounded-lg bg-[#163020] text-[#FCFBF7] text-[11px] font-bold">Pakai</button></div>';
     }
     $('calList').innerHTML = html;
   }
@@ -4672,10 +4793,10 @@ try {(function () {
   window.addEventListener('DOMContentLoaded', () => {
     const sec = document.createElement('details');
     sec.className = 'bg-[#FCFBF7] rounded-3xl border border-[#DFD8C8] shadow-sm p-5';
-    sec.innerHTML = '<summary class="cursor-pointer font-playfair text-base font-bold text-[#163020]">🗓️ Rencana Konten 7 Hari (Momentum Hijriah)</summary><p class="text-[11px] text-[#66786C] mt-2 mb-3">Tanggal Hijriah dihitung otomatis dan bisa selisih ±1 hari dari penetapan resmi. Klik "Pakai" untuk mencari dalil topik tersebut.</p><div id="calList" class="flex flex-col gap-2"></div>';
+    sec.innerHTML = '<summary class="cursor-pointer font-playfair text-base font-bold text-[#163020]">🗓️ Rencana Konten 7 Hari (Momentum Hijriah)</summary><p class="text-[11px] text-[#66786C] mt-2 mb-3">Tanggal Hijriah mengikuti kalender Umm al-Qura (bisa selisih ±1 hari dari penetapan resmi) dan peristiwanya sama dengan kartu Momentum. Klik "Pakai" untuk mencari dalil topik tersebut.</p><div id="calList" class="flex flex-col gap-2"></div>';
     $('topicSearchInput').closest('section').insertAdjacentElement('beforebegin', sec);
     renderCal();
-    sec.addEventListener('click', e => { const b = e.target.closest('button[data-ct]'); if (!b) return; const t = topics[+b.dataset.ct]; $('topicSearchInput').value = t; searchDalilByTopic(t); $('topicSearchInput').scrollIntoView({ behavior: 'smooth', block: 'center' }); });
+    sec.addEventListener('click', e => { const b = e.target.closest('button[data-ct]'); if (!b) return; const t = topics[+b.dataset.ct]; $('topicSearchInput').value = t.topic; searchDalilByTopic(t.topic + ' ' + t.q, t.topic); $('topicSearchInput').scrollIntoView({ behavior: 'smooth', block: 'center' }); });
     // Aksesibilitas
     const tc = $('toastContainer'); tc.setAttribute('role', 'status'); tc.setAttribute('aria-live', 'polite');
     document.querySelectorAll('button,input,select,textarea').forEach(el => { if (!el.getAttribute('aria-label') && !(el.labels && el.labels.length) && !el.textContent.trim()) el.setAttribute('aria-label', el.title || el.placeholder || el.id || 'kontrol'); });
