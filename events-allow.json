@@ -1,3 +1,0 @@
-{
-  "_petunjuk": "Isi dengan slug dari data/events-review.json (dibuat otomatis oleh build-data.mjs). Format: \"slug\": { \"q\": \"kata kunci pencarian dalil\", \"t\": \"judul Indonesia (opsional)\", \"k\": \"nabi|sirah|ibadah|puasa|sejarah|tema (opsional)\", \"n\": \"catatan (opsional)\", \"force\": true }. q wajib. force=true menampilkan peristiwa walau tanggalnya sudah terisi peristiwa manual di index.html."
-}
