@@ -1238,7 +1238,7 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
         authenticityStatus: isQ ? `Al-Qur'an (QuranEnc v${e.ver})` : `${gradeLabel(e)} (HadeethEnc)`,
         hookTitle: pick?.hookTitle ? clipTitle(pick.hookTitle, 100) : clipTitle(e.tr, 70),
         arabicText: e.ar, translation: e.tr, sourceRef: e.ref,
-        topicPrompt: pick?.topicPrompt || e.tr.slice(0, 140), ...extra
+        topicPrompt: pick?.topicPrompt || (pick?.hookTitle ? clipTitle(pick.hookTitle, 100) : clipTitle(e.tr, 100)), ...extra
       };
     }
 
@@ -1263,14 +1263,16 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
       return (a > 0 ? '… ' : '') + segs.slice(a, b + 1).join('').trim() + (b < segs.length - 1 ? ' …' : '');
     }
 
-    function bestWindow(segs, budget, qTokens) {
+    function bestWindow(segs, budget, qTokens, must) {
       let best = null;
       for (let a = 0; a < segs.length; a++) {
+        if (must && a > must.a) break;
         let w = 0, sc = 0;
         for (let b = a; b < segs.length; b++) {
           w += wc(segs[b]);
           if (w > budget && b > a) break;
           const n = norm(segs[b]);
+          if (must && b < must.b) continue;
           sc += qTokens.reduce((s, t) => s + (n.split(t).length - 1), 0);
           if (!best || sc > best.sc || (sc === best.sc && w > best.w)) best = { a, b, sc, w };
         }
@@ -1279,8 +1281,8 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
     }
 
     // Cadangan tanpa AI: pilih potongan terjemah paling relevan, lalu petakan ke Arab menurut posisi relatif
-    function autoWindows(trS, arS, qTokens) {
-      const t = bestWindow(trS, DALIL_BUDGET.tr, qTokens);
+    function autoWindows(trS, arS, qTokens, must) {
+      const t = (must && bestWindow(trS, DALIL_BUDGET.tr, qTokens, must)) || bestWindow(trS, DALIL_BUDGET.tr, qTokens);
       const totTr = trS.reduce((s, x) => s + wc(x), 0) || 1;
       const before = trS.slice(0, t.a).reduce((s, x) => s + wc(x), 0);
       const f0 = before / totTr, f1 = (before + trS.slice(t.a, t.b + 1).reduce((s, x) => s + wc(x), 0)) / totTr;
@@ -1292,29 +1294,45 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
       return { trFrom: t.a, trTo: t.b, arFrom: aFrom, arTo: aTo };
     }
 
-    async function buildDalilExcerpt(entry, relevanceText) {
+    // Mencari rentang segmen terjemah yang memuat frasa jangkar (mis. highlightPhrase) agar potongan tidak melewatkan inti dalil
+    function findAnchor(trS, phrase) {
+      const q = norm(phrase || '');
+      if (q.length < 6) return null;
+      for (let a = 0; a < trS.length; a++) {
+        let acc = '';
+        for (let b = a; b < Math.min(trS.length, a + 4); b++) {
+          acc += ' ' + norm(trS[b]);
+          if (acc.includes(q)) return { a, b };
+        }
+      }
+      return null;
+    }
+
+    async function buildDalilExcerpt(entry, relevanceText, anchorPhrase) {
       const full = { ar: entry.ar, tr: entry.tr };
       const same = { ar: entry.ar, tr: entry.tr, trimmed: false, full, method: '' };
       if (entry.t !== 'H') return same;
       if (wc(entry.tr) <= DALIL_LIMIT.tr && wc(entry.ar) <= DALIL_LIMIT.ar) return same;
       const trS = segTr(entry.tr), arS = segAr(entry.ar);
       const qTokens = [...new Set(toks(relevanceText))];
+      const must = findAnchor(trS, anchorPhrase);
       const segW = (S, a, b) => S.slice(a, b + 1).reduce((s, x) => s + wc(x), 0);
       let win = null, method = 'auto';
       try {
         const r = await callGeminiWithFallback({
           systemPrompt: 'Anda editor dalil. Anda HANYA memilih nomor segmen berurutan; Anda tidak menulis ulang atau mengubah teks apa pun.',
-          userPrompt: `Hadis berikut terlalu panjang untuk satu slide. Pilih potongan BERURUTAN yang paling relevan dengan materi, dengan syarat:\n- Bagian Arab dan bagian terjemah harus menunjuk bagian hadis yang SAMA.\n- Maksimal ±${DALIL_BUDGET.tr} kata terjemah dan ±${DALIL_BUDGET.ar} kata Arab.\n- Usahakan memuat kalimat inti ajaran/sabda; rantai perawi/pembuka boleh dibuang. Potongan harus bermakna utuh (jangan berhenti di tengah gagasan).\n\nMATERI/POIN: ${relevanceText.slice(0, 900)}\n\nTERJEMAH:\n${trS.map((x, i) => `[${i}] ${x.trim()}`).join('\n')}\n\nARAB:\n${arS.map((x, i) => `[${i}] ${x.trim()}`).join('\n')}\n\nJSON saja: {"trFrom":0,"trTo":0,"arFrom":0,"arTo":0}`,
+          userPrompt: `Hadis berikut terlalu panjang untuk satu slide. Pilih potongan BERURUTAN yang paling relevan dengan materi, dengan syarat:\n- Bagian Arab dan bagian terjemah harus menunjuk bagian hadis yang SAMA.\n- Maksimal ±${DALIL_BUDGET.tr} kata terjemah dan ±${DALIL_BUDGET.ar} kata Arab.\n- Usahakan memuat kalimat inti ajaran/sabda; rantai perawi/pembuka boleh dibuang. Potongan harus bermakna utuh (jangan berhenti di tengah gagasan).${must ? `\n- Potongan terjemah WAJIB memuat segmen [${must.a}]${must.b > must.a ? ` sampai [${must.b}]` : ''}: itu bagian inti yang menjadi dasar judul carousel.` : ''}\n- Potongan harus mewakili pesan pada JUDUL di baris pertama MATERI/POIN, bukan sekadar pembuka cerita.\n\nMATERI/POIN: ${relevanceText.slice(0, 900)}\n\nTERJEMAH:\n${trS.map((x, i) => `[${i}] ${x.trim()}`).join('\n')}\n\nARAB:\n${arS.map((x, i) => `[${i}] ${x.trim()}`).join('\n')}\n\nJSON saja: {"trFrom":0,"trTo":0,"arFrom":0,"arTo":0}`,
           task: 'Memilih potongan dalil'
         });
         const ok = n => Number.isInteger(n);
         if (r && ok(r.trFrom) && ok(r.trTo) && ok(r.arFrom) && ok(r.arTo)
           && r.trFrom >= 0 && r.trFrom <= r.trTo && r.trTo < trS.length
           && r.arFrom >= 0 && r.arFrom <= r.arTo && r.arTo < arS.length
+          && (!must || (r.trFrom <= must.a && r.trTo >= must.b))
           && (r.trTo === r.trFrom || segW(trS, r.trFrom, r.trTo) <= DALIL_BUDGET.tr * 1.2)
           && (r.arTo === r.arFrom || segW(arS, r.arFrom, r.arTo) <= DALIL_BUDGET.ar * 1.2)) { win = r; method = 'ai'; }
       } catch (e) { /* jatuh ke cadangan otomatis */ }
-      if (!win) win = autoWindows(trS, arS, qTokens);
+      if (!win) win = autoWindows(trS, arS, qTokens, must);
       return {
         ar: sliceSegs(arS, win.arFrom, win.arTo),
         tr: sliceSegs(trS, win.trFrom, win.trTo),
@@ -1692,7 +1710,7 @@ ATURAN PENULISAN SLIDE & CAPTION BERRETENSI TINGGI:
   * "curiosityBridge": Kalimat jembatan penasaran sangat singkat (maks 5 kata) TANPA tanda panah di akhir teks (contoh: "Lalu mengapa dzikir kuncinya?").
 - Slide Dalil:
   * Dalil diambil UTUH dari dataset. Jika hadis terlalu panjang, aplikasi sendiri yang memilih potongan persis (tanpa mengubah kata) dan menaruh teks lengkap di akhir caption. Anda DILARANG meringkas atau memotong teks dalil sendiri.
-  * "highlightPhrase": Pilih 1 frasa kunci (3-6 kata) yang PERSIS ada di dalam "translation" untuk disorot warna emas.
+  * "highlightPhrase": Pilih 1 frasa kunci (3-6 kata) yang PERSIS ada di dalam "translation" untuk disorot warna emas. Frasa ini HARUS berasal dari bagian dalil yang menjadi dasar judul cover dan pesan utama (bukan dari pembuka cerita atau rantai perawi), karena aplikasi memastikan potongan dalil yang tampil memuat frasa ini.
   * "intisariAmal": 1 kalimat langkah amal nyata yang bisa langsung dilakukan pembaca.
 - Poin terakhir WAJIB menuntaskan pertanyaan/ketegangan pada judul Cover (tutup open-loop).
 - "recap": 3 butir rangkuman (maks 7 kata per butir). "coverAlternatives": 3 judul cover alternatif dengan formula berbeda (pertanyaan; kontras "bukan X, tetapi Y"; pengakuan "kita"), maks 9 kata. "extras": "firstComment" (1 kalimat + 5 hashtag PELENGKAP: hashtag ini WAJIB BERBEDA dari semua hashtag yang dipakai di kedua caption, tidak boleh mengulang satu pun, tetapi tetap relevan dengan isi konten, misalnya topik turunan, nama surah/perawi dalil, atau tema spesifik poin; caption memakai hashtag inti yang lebih umum), "altText" (1 kalimat deskripsi carousel; JANGAN menyebut nama platform media sosial apa pun seperti Instagram, TikTok, Facebook, Threads, Pinterest, LinkedIn, atau YouTube karena carousel dibagikan ke berbagai platform, cukup tulis "Carousel Islami tentang ..."), "ctaVariants" (3 ajakan singkat, salah satunya mengajak tag sahabat).
@@ -1765,7 +1783,8 @@ Format JSON wajib:
 
         const entry = cands.find(e => e.key === result.dalil.dalilKey) || cands[0];
         const resolvedDalilType = entry.t === 'Q' ? "AL-QUR'AN" : 'HADITS';
-        const dalilView = await buildDalilExcerpt(entry, `${unifiedInput}\n${result.points.map(p => p.basis || '').join(' ')}\n${result.dalil.highlightPhrase || ''}`);
+        const temaLine = (unifiedInput.match(/^Tema:\s*(.+)$/m) || [, ''])[1];
+        const dalilView = await buildDalilExcerpt(entry, `${result.cover.title || ''} ${result.cover.highlightKeyword || ''}\n${result.dalil.highlightPhrase || ''}\n${result.points.map(p => `${p.title || ''} ${p.basis || ''}`).join(' ')}\n${temaLine}`, result.dalil.highlightPhrase);
 
         appState.carouselData = {
           username: username.startsWith('@') ? username : `@${username}`,
