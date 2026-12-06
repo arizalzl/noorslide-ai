@@ -1222,13 +1222,21 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
       return ['Q', 'H'].flatMap(k => res[k].sort((a, b) => b[0] - a[0]).slice(0, perType).map(x => x[1]));
     }
 
+    // Memotong judul hook di batas kata (bukan di tengah kata) dan memberi "…" bila memang harus dipotong
+    function clipTitle(text, max = 100) {
+      const t = String(text || '').replace(/\s+/g, ' ').trim();
+      if (t.length <= max) return t;
+      const cut = t.slice(0, max - 1), sp = cut.lastIndexOf(' ');
+      return (sp > max * 0.6 ? cut.slice(0, sp) : cut).replace(/[\s,;:(\-–—]+$/, '') + '…';
+    }
+
     function entryToItem(e, pick, id, extra = {}) {
       const isQ = e.t === 'Q';
       return {
         id, key: e.key, gradeKey: isQ ? '' : (e.gradeKey || ''), dalilType: isQ ? "AL-QUR'AN" : 'HADITS',
         category: normalizeCategory(pick?.category || 'TASAWUF (AKHLAK)'),
         authenticityStatus: isQ ? `Al-Qur'an (QuranEnc v${e.ver})` : `${gradeLabel(e)} (HadeethEnc)`,
-        hookTitle: (pick?.hookTitle || e.tr.slice(0, 60)).slice(0, 65),
+        hookTitle: pick?.hookTitle ? clipTitle(pick.hookTitle, 100) : clipTitle(e.tr, 70),
         arabicText: e.ar, translation: e.tr, sourceRef: e.ref,
         topicPrompt: pick?.topicPrompt || e.tr.slice(0, 140), ...extra
       };
@@ -1330,7 +1338,7 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
       const body = groups.map(g => `### ${g.slot}\n${candText(g.entries)}`).join('\n\n');
       const r = await callGeminiWithFallback({
         systemPrompt: `Anda kurator konten dakwah. ${GUARD}\n${STRICT_SCHOLARLY_GUARDRAILS}`,
-        userPrompt: `Konteks: ${topic}\nUntuk SETIAP bagian di bawah, pilih ${groups[0].count} key paling relevan & menyentuh hati.${extra ? ' ' + extra : ''}\n\n${body}\n\nFormat JSON: {"picks":[{"slot":"nama bagian","key":"...","hookTitle":"judul hook maks 65 karakter","category":"TAUHID (AKIDAH)|FIQIH|TASAWUF (AKHLAK)","topicPrompt":"topik carousel"}]}`,
+        userPrompt: `Konteks: ${topic}\nUntuk SETIAP bagian di bawah, pilih ${groups[0].count} key paling relevan & menyentuh hati.${extra ? ' ' + extra : ''}\n\n${body}\n\nFormat JSON: {"picks":[{"slot":"nama bagian","key":"...","hookTitle":"judul hook 45-85 karakter yang merangkum INTI seluruh dalil, bukan kalimat pembukanya","category":"TAUHID (AKIDAH)|FIQIH|TASAWUF (AKHLAK)","topicPrompt":"topik carousel"}]}`,
         task
       });
       return Array.isArray(r?.picks) ? r.picks : [];
@@ -1465,6 +1473,36 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
       return r && r.pick ? r.pick : null;
     }
 
+    // ===== Judul rekomendasi dari INTI dalil =====
+    // pickByAI hanya melihat 200 karakter pertama tiap kandidat, jadi judul untuk dalil panjang condong mengikuti kalimat pembukanya.
+    // Setelah dalil terpilih, satu panggilan AI tambahan menulis ulang judul dari teks terjemahan penuh + Uraian.
+    const TITLE_RISKY = /\b(wajib|haram|pasti|dijamin|fatwa|kafir|sesat|bid['’]?ah|murtad|masuk surga|masuk neraka)\b|\d+\s*(kali lipat|pahala)/i;
+    function acceptTitle(title, sourceText) {
+      const t = String(title || '').replace(/\s+/g, ' ').trim();
+      if (t.length < 15 || t.length > 130) return '';
+      const m = t.match(TITLE_RISKY);
+      if (m && !String(sourceText || '').toLowerCase().includes(m[0].toLowerCase())) return '';
+      return t;
+    }
+    async function refineHookTitles(items) {
+      if (!appState.apiKey.trim()) return;
+      const targets = (items || []).filter(it => it.type !== 'momentum' && DALIL.byKey.has(it.key));
+      if (!targets.length) return;
+      const body = targets.map(it => { const e = DALIL.byKey.get(it.key); return `[${e.key}] ${e.t === 'Q' ? 'Ayat' : 'Hadits'} ${e.ref}\nTerjemahan: ${e.tr.slice(0, 1400)}${e.ex ? `\nPenjelasan (HadeethEnc): ${e.ex.slice(0, 500)}` : ''}`; }).join('\n\n');
+      try {
+        const r = await callGeminiWithFallback({
+          systemPrompt: `Anda kurator konten dakwah. ${STRICT_SCHOLARLY_GUARDRAILS}`,
+          userPrompt: `Tulis judul hook untuk SETIAP dalil di bawah, berdasarkan HANYA teks Terjemahan dan Penjelasan yang tertulis.\nAturan judul:\n- 45-85 karakter, bahasa Indonesia yang memikat namun jujur pada isi dalil.\n- Tangkap INTI atau pesan utama dari KESELURUHAN dalil (benang merah), bukan hanya kalimat pembukanya. Bila dalil panjang atau memuat beberapa bagian, rangkum garis besarnya menjadi satu gagasan.\n- Jangan menyalin kalimat pertama dalil. Jangan menambah hukum, pahala/angka, kisah, atau tafsir yang tidak tertulis. Jangan memakai kata kepastian atau penghukuman (mis. "pasti", "wajib", "haram", "dijamin") kecuali tertulis di teks.\n- Hindari kata mutlak ("selalu", "tidak pernah") kecuali memang itu maksud dalil menurut Penjelasan; bila ragu, pakai rumusan yang lebih terbatas.\n\n${body}\n\nFormat JSON: {"titles":[{"key":"key persis dari daftar","hookTitle":"..."}]}`,
+          task: 'Merangkum inti dalil untuk judul rekomendasi'
+        });
+        (Array.isArray(r && r.titles) ? r.titles : []).forEach(x => {
+          const it = targets.find(t => t.key === (x && x.key)), e = it && DALIL.byKey.get(it.key);
+          const ok = e && acceptTitle(x.hookTitle, `${e.tr} ${e.ex}`);
+          if (ok) it.hookTitle = clipTitle(ok, 100);
+        });
+      } catch (err) { /* judul awal dari pickByAI tetap dipakai */ }
+    }
+
     async function fetchDailyFiveRecommendations() {
       if (appState.isLoadingDaily) return;
       appState.isLoadingDaily = true;
@@ -1539,6 +1577,7 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
         });
         if (!items.length) throw new Error('Tidak ada dalil yang cocok di dataset.');
         saveRecHistory([...history.filter(k => !used.has(k)), ...used]);
+        await refineHookTitles(items);
         appState.dailyRecommendations = items;
         const sub = document.getElementById('dailyMomentumSubtitle');
         if (sub) sub.textContent = `${h.gregorianFormatted} • ${h.formatted}`;
@@ -1571,6 +1610,7 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
         picks.forEach(p => { const e = DALIL.byKey.get(p.key); if (e && !seen.has(e.key)) { seen.add(e.key); chosen.push([e, p]); } });
         cands.forEach(e => { if (chosen.length < 4 && !seen.has(e.key)) { seen.add(e.key); chosen.push([e, null]); } });
         appState.searchResults = chosen.slice(0, 4).map(([e, p], i) => entryToItem(e, p, `srch-${i + 1}`));
+        await refineHookTitles(appState.searchResults);
         renderSearchResultsList(shown);
         showToast(`Ditemukan ${appState.searchResults.length} dalil dari dataset.`, 'success');
       } catch (err) {
