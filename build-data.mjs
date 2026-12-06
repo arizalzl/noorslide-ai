@@ -39,6 +39,21 @@ async function pool(items, n, fn) {
   await Promise.all(Array.from({ length: n }, async () => { while (i < items.length) { const k = items[i++]; await fn(k); } }));
 }
 
+// Deteksi kata mutlak pada terjemahan (mis. "tidak pernah", "selalu") yang bisa terbaca lebih luas dari maksud hadis.
+// Hasilnya disimpan sebagai `rk` (hanya bila ada). HARUS sama dengan RISK_PATTERNS/hadithRisk di index.html.
+const RISK_PATTERNS = [
+  /\btidak\s+(?:akan\s+)?(?:pernah|sekali\s?pun|sedikit\s?pun)\b/g,
+  /\bbelum\s+pernah\b/g,
+  /\bsama\s+sekali\b/g,
+  /\b(?:selalu|senantiasa)\b/g,
+  /\btidak\s+(?:ada\s+)?seorang\s?pun\b/g
+];
+function hadithRisk(text) {
+  const t = String(text || '').toLowerCase(), out = new Set();
+  RISK_PATTERNS.forEach(re => (t.match(re) || []).forEach(m => out.add(m.replace(/\s+/g, ' ').trim())));
+  return [...out].slice(0, 4);
+}
+
 // Normalisasi derajat (teks Arab dari HadeethEnc) menjadi kunci terstruktur.
 // Mengembalikan null jika derajat bukan shahih/hasan, atau mengandung kata pelemah/negasi.
 function classifyGrade(g) {
@@ -71,11 +86,13 @@ async function buildHadith() {
     // Simpan hanya yang derajatnya shahih/hasan (cek derajat Arab), lengkap dengan kunci derajat terstruktur
     const gradeKey = classifyGrade(a.grade);
     if (!gradeKey) { skipped.set(a.grade || '(kosong)', (skipped.get(a.grade || '(kosong)') || 0) + 1); return; }
-    out.push({ id: +id, ar: a.hadeeth, id_t: d.hadeeth, attr: d.attribution || '', ref: (d.reference || a.reference || '').trim(), grade: d.grade || '', gradeKey, gradeAr: a.grade || '', cat: cats.get(id), ex: (d.explanation || '').slice(0, 1500) });
+    out.push({ id: +id, ar: a.hadeeth, id_t: d.hadeeth, attr: d.attribution || '', ref: (d.reference || a.reference || '').trim(), grade: d.grade || '', gradeKey, gradeAr: a.grade || '', cat: cats.get(id), ex: (d.explanation || '').slice(0, 1500), ...(hadithRisk(d.hadeeth).length ? { rk: hadithRisk(d.hadeeth) } : {}) });
     if (out.length % 100 === 0) console.log('Hadis terambil:', out.length);
   });
   const dist = {}; out.forEach(h => { dist[h.gradeKey] = (dist[h.gradeKey] || 0) + 1; });
   console.log('Distribusi derajat tersimpan:', dist);
+  const rkc = {}; out.forEach(h => (h.rk || []).forEach(k => { rkc[k] = (rkc[k] || 0) + 1; }));
+  console.log('Hadis berkata mutlak (rk):', out.filter(h => h.rk).length, 'dari', out.length, rkc);
   console.log('Derajat yang dibuang:', Object.fromEntries(skipped));
   console.log('Hadis dengan field rujukan (reference):', out.filter(h => h.ref).length, 'dari', out.length);
   out.sort((x, y) => x.id - y.id);

@@ -435,6 +435,10 @@
                   <span class="text-xs font-semibold text-[#163020]">Intisari Amal</span>
                   <input id="toggleIntisariAmal" type="checkbox" checked class="w-4 h-4 accent-[#163020] rounded cursor-pointer" />
                 </label>
+                <label class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#F7F3EB] border border-[#DED6C6] cursor-pointer select-none">
+                  <span class="text-xs font-semibold text-[#163020]">Catatan Makna</span>
+                  <input id="toggleCatatanMakna" type="checkbox" checked class="w-4 h-4 accent-[#163020] rounded cursor-pointer" />
+                </label>
               </div>
             </div>
 
@@ -752,7 +756,8 @@
         storyArc: true,
         microExplanation: true,
         curiosityBridge: true,
-        intisariAmal: true
+        intisariAmal: true,
+        catatanMakna: true
       },
 
       // Active Carousel Data (Editable live on Canvas)
@@ -1152,6 +1157,32 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
     const norm = s => (s || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ');
     const toks = s => norm(s).split(/\s+/).filter(w => w.length > 2 && !STOP.has(w));
 
+    // ===== Lapisan 1: deteksi kata mutlak pada terjemahan hadis =====
+    // Kata seperti "tidak pernah" / "selalu" bisa terbaca lebih luas dari maksud hadis (contoh: HR. Bukhari-Muslim tentang salat duha).
+    // build-data.mjs memberi flag `rk` saat build; fungsi ini cadangan untuk data lama dan HARUS sama dengan hadithRisk di build-data.mjs.
+    const RISK_PATTERNS = [
+      /\btidak\s+(?:akan\s+)?(?:pernah|sekali\s?pun|sedikit\s?pun)\b/g,
+      /\bbelum\s+pernah\b/g,
+      /\bsama\s+sekali\b/g,
+      /\b(?:selalu|senantiasa)\b/g,
+      /\btidak\s+(?:ada\s+)?seorang\s?pun\b/g
+    ];
+    function hadithRisk(text) {
+      const t = String(text || '').toLowerCase(), out = new Set();
+      RISK_PATTERNS.forEach(re => (t.match(re) || []).forEach(m => out.add(m.replace(/\s+/g, ' ').trim())));
+      return [...out].slice(0, 4);
+    }
+    // ===== Lapisan 2: "Catatan makna" hanya boleh berupa kutipan PERSIS (1-2 kalimat) dari Uraian HadeethEnc =====
+    // Mengembalikan '' bila hadis tidak berflag, kutipan tidak ditemukan di Uraian, terlalu pendek, atau lebih dari 50 kata.
+    function catatanFromUraian(entry, aiText) {
+      if (!entry || !entry.rk || !entry.rk.length) return '';
+      const flat = x => String(x || '').toLowerCase().replace(/[\s"'“”‘’«»]+/g, ' ').replace(/\s+([.,;:!?])/g, '$1').trim();
+      const q = String(aiText || '').trim().replace(/^[\s"'“”‘’…]+|[\s"'“”‘’…]+$/g, '').replace(/\s+/g, ' ');
+      const n = q ? q.split(' ').length : 0;
+      if (n < 5 || n > 50) return '';
+      return flat(entry.ex).includes(flat(q)) ? q : '';
+    }
+
     // Rujukan hadis ringkas: "HR. Bukhari & Muslim". Prioritas: attribution (perawi sebenarnya), lalu daftar pustaka `reference` sebagai cadangan.
     const HADITH_BOOKS = [
       ['Bukhari', /bukhari|بخاري/i], ['Muslim', /muslim|مسلم/i], ['Abu Dawud', /abu\s*da[uw]u?d|أبي داود|أبو داود/i],
@@ -1177,7 +1208,7 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
       const j = u => fetch(u).then(r => { if (!r.ok) throw new Error(`${u} tidak ditemukan. Jalankan build-data.mjs & buka lewat server (bukan file://).`); return r.json(); });
       DALIL.ready = Promise.all([j('data/quran.json'), j('data/hadith.json')]).then(([q, h]) => {
         q.forEach(v => { const key = `q:${v.s}:${v.a}`; DALIL.all.push({ key, t: 'Q', ref: `QS. ${v.n}: ${v.a}`, ar: v.ar, tr: v.id, ver: v.ver, fn: v.fn || '', grade: '', ex: '', hay: norm(v.id) }); });
-        h.forEach(v => { const key = `h:${v.id}`; DALIL.all.push({ key, t: 'H', ref: hadithSource(v), ar: v.ar, tr: v.id_t, grade: v.grade, gradeKey: v.gradeKey || '', ex: v.ex || '', hay: norm(`${v.id_t} ${v.cat} ${v.ex}`) }); });
+        h.forEach(v => { const key = `h:${v.id}`; DALIL.all.push({ key, t: 'H', ref: hadithSource(v), ar: v.ar, tr: v.id_t, grade: v.grade, gradeKey: v.gradeKey || '', ex: v.ex || '', rk: Array.isArray(v.rk) ? v.rk : hadithRisk(v.id_t), hay: norm(`${v.id_t} ${v.cat} ${v.ex}`) }); });
         DALIL.all.forEach(e => DALIL.byKey.set(e.key, e));
       }).catch(e => { DALIL.ready = null; throw e; });
       return DALIL.ready;
@@ -1604,6 +1635,7 @@ ATURAN KEHATI-HATIAN DALIL (PRIORITAS TERTINGGI, MENGALAHKAN ATURAN GAYA LAIN):
 - Dilarang memakai kata kepastian atau penghukuman (mis. "pasti", "dijamin", "wajib", "haram", "kafir", "sesat", "bid'ah", "masuk surga/neraka") kecuali kata itu memang tertulis pada teks kandidat.
 - Gunakan bahasa yang menjaga batas: "hadits ini mengajarkan...", "di antara pelajarannya...", "kita diajak untuk...", bukan "Allah pasti akan...".
 - Fokus pada refleksi dan langkah amal umum yang ringan. Jangan menetapkan hukum fikih atau menjawab persoalan khilafiyah; jika topik menyentuh hukum, arahkan pembaca bertanya kepada ustadz/ulama.
+- Kandidat bertanda [⚠ MUTLAK: ...] memuat kata mutlak (mis. "tidak pernah", "selalu") yang bisa menyesatkan jika dibaca lepas dari penjelasannya. Jika kandidat itu yang Anda pilih: (a) isi "catatanMakna" dengan 1-2 kalimat BERURUTAN yang disalin PERSIS dari bagian "Penjelasan (HadeethEnc)" yang meluruskan atau membatasi makna kata mutlak itu (maks 45 kata, jangan mengubah atau menulis ulang satu kata pun); jika Penjelasan tidak memuat kalimat semacam itu, isi "" (kosong). (b) Dilarang mengulang klaim mutlak itu sebagai fakta umum di slide, caption, atau rangkuman (jangan menulis "Nabi tidak pernah ..."); pakai rumusan yang sejalan dengan Penjelasan. Untuk kandidat tanpa tanda itu, "catatanMakna" harus "".
 - Setiap poin WAJIB memuat "basis": kutipan 3-10 kata yang PERSIS diambil dari terjemahan/penjelasan kandidat terpilih yang mendasari poin itu.
 ATURAN PENULISAN SLIDE & CAPTION BERRETENSI TINGGI:
 - Pengguna menempelkan teks mentah dalam satu kolom (bisa berupa potongan ayat Al-Qur'an, teks Hadits, terjemahan, nomor surat/perawi, atau gagasan dakwah). Tugas Anda memilih SATU dalil dari daftar KANDIDAT DATASET yang paling sesuai dengan materi (kembalikan key-nya sebagai "dalilKey"; teks Arab, terjemahan & rujukan diambil otomatis dari dataset, JANGAN menulis atau mengubahnya), lalu mengelompokkannya ke cabang ilmu Islam ("TASAWUF (AKHLAK)", "TAUHID (AKIDAH)", atau "FIQIH").
@@ -1640,7 +1672,7 @@ ATURAN PENULISAN SLIDE & CAPTION BERRETENSI TINGGI:
 ${unifiedInput}
 """
 
-KANDIDAT DATASET (pilih satu key persis; ${GUARD}):\n${cands.map(e => `[${e.key}] ${e.t === 'Q' ? 'Ayat' : 'Hadits'} ${e.ref}\nTerjemahan: ${e.tr.slice(0, 700)}${e.ex ? `\nPenjelasan (HadeethEnc): ${e.ex.slice(0, 900)}` : ''}`).join('\n\n')}
+KANDIDAT DATASET (pilih satu key persis; ${GUARD}):\n${cands.map(e => `[${e.key}] ${e.t === 'Q' ? 'Ayat' : 'Hadits'} ${e.ref}${e.rk && e.rk.length ? ` [⚠ MUTLAK: ${e.rk.join(', ')}]` : ''}\nTerjemahan: ${e.tr.slice(0, 700)}${e.ex ? `\nPenjelasan (HadeethEnc): ${e.ex.slice(0, 900)}` : ''}`).join('\n\n')}
 
 Susun menjadi konten lengkap Instagram Carousel Islami dengan ${isAutoCount ? 'jumlah poin pembahasan ditentukan OLEH ANDA sesuai kebutuhan: antara 2 sampai 5 poin (array "points" berisi sejumlah itu). Sesuaikan dengan alur cerita terpilih dan kedalaman dalil: alur "3 Langkah Praktis" = tepat 3 poin; "Mitos vs Fakta" 2-4 poin; "Kuis Benar atau Salah" 3-5 poin; alur Masalah-Solusi 3 poin kecuali materi jelas butuh lebih. Jangan menambah poin hanya demi memenuhi kuota, dan jangan memadatkan bila materi memang kaya.' : `jumlah poin pembahasan TEPAT ${pointCount} poin (array "points" berisi ${pointCount} objek).`} ${getTemplateInstruction()} ${(isAutoCount || pointCount > 3) ? 'Jika poin lebih dari 3: setiap poin wajib membawa sudut baru tanpa mengulang, dan diakhiri celah rasa penasaran menuju poin berikutnya.' : ''}
 
@@ -1667,7 +1699,8 @@ Format JSON wajib:
   "dalil": {
     "dalilKey": "key persis dari kandidat",
     "highlightPhrase": "frasa 3-6 kata PERSIS ada di terjemahan kandidat terpilih",
-    "intisariAmal": "..."
+    "intisariAmal": "...",
+    "catatanMakna": "salinan persis 1-2 kalimat dari Penjelasan, atau kosong"
   },
   "coverAlternatives": [{"title":"...","highlightKeyword":"..."},{"title":"...","highlightKeyword":"..."},{"title":"...","highlightKeyword":"..."}],
   "recap": ["...","...","..."],
@@ -1724,7 +1757,8 @@ Format JSON wajib:
             highlightPhrase: dalilView.tr.includes(result.dalil.highlightPhrase || '\u0000') ? result.dalil.highlightPhrase : '',
             sourceRef: entry.ref,
             authenticityStatus: entry.t === 'Q' ? `Al-Qur'an (QuranEnc v${entry.ver})` : `${gradeLabel(entry)} (HadeethEnc)`,
-            intisariAmal: result.dalil.intisariAmal || ''
+            intisariAmal: result.dalil.intisariAmal || '',
+            catatanMakna: catatanFromUraian(entry, result.dalil.catatanMakna)
           },
           coverAlternatives: Array.isArray(result.coverAlternatives) ? result.coverAlternatives.slice(0, 3) : [],
           recap: Array.isArray(result.recap) ? result.recap.slice(0, 3).map(String) : [],
@@ -1774,6 +1808,11 @@ Format JSON wajib:
             if (!ok) warns.push(`Poin ${i + 1}: dasar kutipan tidak cocok dengan teks dalil/penjelasan, periksa kembali.`);
           });
           if (cd.dalil.trimmed) warns.push(`Hadis panjang, slide hanya menampilkan potongan persis dari teks asli (bagian yang dibuang ditandai "…"). Pilihan potongan ${dalilView.method === 'ai' ? 'oleh AI' : 'otomatis (perkiraan posisi)'}: pastikan bagian Arab dan terjemahnya sepadan. Teks lengkap ditaruh di akhir caption storytelling.`);
+          if (entry.rk && entry.rk.length) {
+            const hid = String(entry.key).split(':')[1];
+            const ex0 = String(entry.ex || '').replace(/\s+/g, ' ').trim();
+            warns.push(`Terjemahan hadis memuat kata mutlak (${entry.rk.join(', ')}) yang bisa terbaca lebih luas dari maksud hadis. ${cd.dalil.catatanMakna ? 'Catatan makna (kutipan persis dari Uraian HadeethEnc) ditampilkan di slide dalil.' : 'Tidak ada catatan makna yang valid dari Uraian, jadi slide dalil tanpa kotak catatan.'} Cocokkan dengan Uraian sebelum memposting${ex0 ? ': “' + ex0.slice(0, 320) + (ex0.length > 320 ? '…' : '') + '”' : '.'} https://hadeethenc.com/id/browse/hadith/${hid}`);
+          }
           const risky = /\b(wajib|haram|pasti|dijamin|fatwa|kafir|sesat|bid['’]?ah|murtad|masuk surga|masuk neraka)\b|pahala[^.]{0,30}\d+|\d+\s*(kali lipat|pahala)/gi;
           const allText = [cd.cover.title, cd.cover.subHook, ...cd.points.flatMap(p => [p.title, p.body, p.microExplanation]), cd.dalil.intisariAmal, ...cd.recap, cd.captions.storytelling, cd.captions.ringkas].join('\n');
           const srcText = `${entry.tr} ${entry.ex}`.toLowerCase();
@@ -1784,9 +1823,14 @@ Format JSON wajib:
           let box = document.getElementById('dalilWarnings');
           if (!box) { box = document.createElement('div'); box.id = 'dalilWarnings'; box.className = 'mt-2 p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-[11px] text-amber-900 leading-relaxed'; document.getElementById('captionOutputTextarea').insertAdjacentElement('beforebegin', box); }
           box.classList.toggle('hidden', !warns.length);
-          box.innerHTML = warns.length ? `<strong>⚠ Periksa sebelum publikasi:</strong><ul class="list-disc pl-4 mt-1">${warns.map(w => `<li>${escapeHtml(w)}</li>`).join('')}</ul>` : '';
+          box.innerHTML = warns.length ? `<strong>⚠ Periksa sebelum publikasi:</strong><ul class="list-disc pl-4 mt-1">${warns.map(w => `<li>${escapeHtml(w).replace(/https:\/\/hadeethenc\.com\/[^\s<]+/g, u => `<a href="${u}" target="_blank" rel="noopener" class="underline">${u}</a>`)}</li>`).join('')}</ul>` : '';
           if (warns.length) showToast(`${warns.length} peringatan kehati-hatian dalil, lihat di atas caption.`, 'warning');
         } catch (e) {}
+        if (appState.carouselData.dalil.catatanMakna && appState.toggles.catatanMakna) {
+          const cd3 = appState.carouselData, line = `📌 Catatan makna: ${cd3.dalil.catatanMakna}`;
+          cd3.captions.storytelling = `${cd3.captions.storytelling}\n\n${line}`.trim();
+          cd3.captions.ringkas = `${cd3.captions.ringkas}\n\n${line}`.trim();
+        }
         if (appState.carouselData.dalil.trimmed) {
           const f = appState.carouselData.dalil.fullText, cd2 = appState.carouselData;
           cd2.captions.storytelling = `${cd2.captions.storytelling}\n\n📖 Teks lengkap ${cd2.dalil.sourceRef}:\n${f.ar}\n\n${f.tr}`.trim();
@@ -2052,6 +2096,7 @@ Format JSON wajib:
         highlightPhrase: data.dalil.highlightPhrase,
         sourceRef: data.dalil.sourceRef,
         intisariAmal: data.dalil.intisariAmal,
+        catatanMakna: data.dalil.catatanMakna,
         username: data.username
       };
       if (wcount(data.dalil.translation) > 35 || wcount(data.dalil.arabicText) > 28) {
@@ -3054,6 +3099,7 @@ Format JSON wajib:
       const showTrans = part !== 'arab';
       const isSolo = part !== 'full';
       const showIntisari = showTrans && appState.toggles.intisariAmal && Boolean(slide.intisariAmal?.trim());
+      const showCatatan = showTrans && appState.toggles.catatanMakna && Boolean(slide.catatanMakna?.trim());
 
       renderSlideTopCategoryBadge(ctx, theme, slide.category);
 
@@ -3115,6 +3161,12 @@ Format JSON wajib:
           cardH = MIN_SOLO_CARD_H;
         }
 
+        const catGap = showCatatan ? Math.round(14 * scale) : 0;
+        const catFontSize = Math.max(28, Math.round(31 * scale));
+        const catLineHeight = Math.round(catFontSize * 1.36);
+        ctx.font = `500 ${catFontSize}px "Plus Jakarta Sans", sans-serif`;
+        const catLines = showCatatan ? wrapLatinText(ctx, slide.catatanMakna, cardW - 68) : [];
+        const catBoxH = showCatatan ? (58 + catLines.length * catLineHeight + 22) : 0;
         const cardToIntisariGap = showIntisari ? Math.round(14 * scale) : 0;
         const intisariFontSize = Math.max(32, Math.round(36 * scale));
         const intisariLineHeight = Math.round(intisariFontSize * 1.38);
@@ -3122,13 +3174,13 @@ Format JSON wajib:
         const intisariLines = showIntisari ? wrapLatinText(ctx, slide.intisariAmal, cardW - 68) : [];
         const intisariBoxH = showIntisari ? (64 + intisariLines.length * intisariLineHeight + 24) : 0;
 
-        const totalGroupH = cardH + cardToIntisariGap + intisariBoxH;
+        const totalGroupH = cardH + catGap + catBoxH + cardToIntisariGap + intisariBoxH;
 
         layout = {
           scale, arabicPadTop, arabicFontSize, arabicLineHeight, arabicLines, transFontSize, transLineHeight,
           baseTransFont, hlTransFont, transTokenLines, arabicH, transH, both, arabicToDividerGap,
           dividerToTransGap, contentToPillGap, pillH, pillFontSize, cardH, extraPad, cardToIntisariGap,
-          intisariFontSize, intisariLineHeight, intisariLines, intisariBoxH, totalGroupH
+          intisariFontSize, intisariLineHeight, intisariLines, intisariBoxH, catGap, catFontSize, catLineHeight, catLines, catBoxH, totalGroupH
         };
 
         if (totalGroupH <= MAX_TOTAL_H) break;
@@ -3232,9 +3284,30 @@ Format JSON wajib:
       ctx.fillText(sourceBadgeText, centerX, curY + badgeH / 2 + 1, badgeW - 52);
       ctx.restore();
 
+      // 5b. Kotak CATATAN MAKNA di bawah kartu (hanya hadis berkata mutlak; teks = kutipan persis Uraian HadeethEnc)
+      if (showCatatan) {
+        const cY = cardY + layout.cardH + layout.catGap;
+        ctx.save();
+        ctx.fillStyle = theme.cardSurface;
+        drawRoundRect(ctx, cardX, cY, cardW, layout.catBoxH, 22);
+        ctx.fill();
+        ctx.strokeStyle = theme.gold;
+        ctx.lineWidth = 2.4;
+        ctx.stroke();
+        ctx.font = `700 28px "Plus Jakarta Sans", sans-serif`;
+        ctx.fillStyle = theme.gold;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText('✦ CATATAN MAKNA', cardX + 34, cY + 18);
+        ctx.font = `500 ${layout.catFontSize}px "Plus Jakarta Sans", sans-serif`;
+        ctx.fillStyle = theme.primaryInk;
+        layout.catLines.forEach((line, i) => ctx.fillText(line, cardX + 34, cY + 58 + i * layout.catLineHeight));
+        ctx.restore();
+      }
+
       // 6. Kotak INTISARI AMAL di bawah kartu
       if (showIntisari) {
-        const boxY = cardY + layout.cardH + layout.cardToIntisariGap;
+        const boxY = cardY + layout.cardH + layout.catGap + layout.catBoxH + layout.cardToIntisariGap;
         ctx.save();
         ctx.fillStyle = theme.cardSurface;
         drawRoundRect(ctx, cardX, boxY, cardW, layout.intisariBoxH, 22);
@@ -4099,6 +4172,11 @@ Format JSON wajib:
               oninput="appState.carouselData.dalil.intisariAmal = this.value; renderSlideToCanvas(document.getElementById('mainCarouselCanvas'), appState.currentSlideIndex);"
               class="w-full rounded-xl bg-white border border-[#D4CCB8] px-3 py-2 text-xs text-[#163020]" />
           </div>
+          <div>
+            <label class="block text-[11px] font-bold text-[#163020] mb-1">Catatan Makna <span class="font-normal text-[#66786C]">(kutipan Uraian HadeethEnc; kosongkan untuk menghapus)</span></label>
+            <textarea rows="2" oninput="appState.carouselData.dalil.catatanMakna = this.value; renderSlideToCanvas(document.getElementById('mainCarouselCanvas'), appState.currentSlideIndex);"
+              class="w-full rounded-xl bg-white border border-[#D4CCB8] px-3 py-2 text-xs text-[#163020]">${escapeHtml(d.catatanMakna || '')}</textarea>
+          </div>
         `;
       } else if (slide.kind === 'doa') {
         const dd = appState.carouselData.dalil.doa || {};
@@ -4413,7 +4491,8 @@ Format JSON wajib:
         ['toggleStoryArc', 'storyArc'],
         ['toggleMicroExplanation', 'microExplanation'],
         ['toggleCuriosityBridge', 'curiosityBridge'],
-        ['toggleIntisariAmal', 'intisariAmal']
+        ['toggleIntisariAmal', 'intisariAmal'],
+        ['toggleCatatanMakna', 'catatanMakna']
       ];
       toggleMap.forEach(([elId, key]) => {
         document.getElementById(elId).addEventListener('change', (e) => {
