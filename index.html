@@ -598,6 +598,7 @@
             class="w-full rounded-2xl bg-[#F7F3EB] border border-[#D4CCB8] p-3.5 text-xs sm:text-sm text-[#163020] leading-relaxed focus:outline-none focus:border-[#A38A48] focus:bg-white transition"
           ></textarea>
 
+          <div id="captionCounter" class="mt-1.5 text-[11px] text-[#66786C]"></div>
           <div class="mt-3 flex items-center justify-between gap-2">
             <span class="text-[11px] text-[#66786C]">Anda dapat menyunting caption langsung di kotak ini.</span>
             <button
@@ -1222,6 +1223,48 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
       return ['Q', 'H'].flatMap(k => res[k].sort((a, b) => b[0] - a[0]).slice(0, perType).map(x => x[1]));
     }
 
+    // ===== Batas karakter caption per platform =====
+    // storytelling -> TikTok (caption/deskripsi 4.000 karakter di aplikasi & deskripsi foto; via API video 2.200)
+    // ringkas      -> Instagram (2.200 karakter). Dihitung dengan .length (UTF-16) = cara hitung TikTok, jadi aman untuk keduanya.
+    const CAPTION_LIMITS = { storytelling: { max: 4000, label: 'TikTok' }, ringkas: { max: 2200, label: 'Instagram' } };
+    // base = caption dari AI; extras = fungsi (sisaRuang) => teks tambahan atau '' (urut prioritas, yang terakhir dikorbankan lebih dulu)
+    function fitCaption(base, extras, max) {
+      let out = String(base || '').trim();
+      if (out.length > max) { // sangat jarang: caption AI sendiri melebihi batas -> potong di batas kalimat
+        const cut = out.slice(0, max - 1), i = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('\n'));
+        out = (i > max * 0.6 ? cut.slice(0, i + 1) : cut).trim() + '…';
+      }
+      (extras || []).forEach(fx => {
+        const add = fx(max - out.length - 2);
+        if (add && out.length + 2 + add.length <= max) out = `${out}\n\n${add}`;
+      });
+      return out.trim();
+    }
+    // Teks lengkap hadis untuk caption: Arab+terjemah -> terjemah saja -> terjemah dipotong di batas kalimat -> hanya rujukan
+    function fullTextForCaption(ref, f, mode) {
+      const head = `📖 Teks lengkap ${ref}:\n`;
+      return room => {
+        let r = '';
+        if ((head + f.ar + '\n\n' + f.tr).length <= room) { r = head + f.ar + '\n\n' + f.tr; mode.v = 'penuh'; }
+        else if ((head + f.tr).length <= room) { r = head + f.tr; mode.v = 'terjemah'; }
+        else {
+          const avail = room - head.length - 2;
+          if (avail >= 300) {
+            const cut = f.tr.slice(0, avail), i = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('; '), cut.lastIndexOf(', '));
+            r = head + (i > avail * 0.5 ? cut.slice(0, i + 1) : cut.slice(0, cut.lastIndexOf(' '))).trim() + ' …'; mode.v = 'dipotong';
+          } else if (`📖 Teks lengkap: ${ref}`.length <= room) { r = `📖 Teks lengkap: ${ref}`; mode.v = 'rujukan'; }
+        }
+        return r;
+      };
+    }
+    function updateCaptionCounter() {
+      const el = document.getElementById('captionCounter'), ta = document.getElementById('captionOutputTextarea');
+      if (!el || !ta) return;
+      const lim = CAPTION_LIMITS[appState.activeCaptionTab] || CAPTION_LIMITS.storytelling, n = ta.value.length;
+      el.textContent = `${n.toLocaleString('id-ID')} / ${lim.max.toLocaleString('id-ID')} karakter (batas ${lim.label})${n > lim.max ? ' — MELEBIHI BATAS, persingkat sebelum memposting' : ''}`;
+      el.className = 'mt-1.5 text-[11px] ' + (n > lim.max ? 'font-bold text-rose-700' : n > lim.max * 0.92 ? 'font-semibold text-amber-700' : 'text-[#66786C]');
+    }
+
     // Memotong judul hook di batas kata (bukan di tengah kata) dan memberi "…" bila memang harus dipotong
     function clipTitle(text, max = 100) {
       const t = String(text || '').replace(/\s+/g, ' ').trim();
@@ -1717,13 +1760,13 @@ ATURAN PENULISAN SLIDE & CAPTION BERRETENSI TINGGI:
 - Slide Penutup:
   * "commentPrompt": 1 pertanyaan hangat dan personal yang mengundang pembaca berbagi pengalaman di kolom komentar (tanpa label internal apa pun). Pertanyaan yang sama juga dimuat di caption.
 - Captions (Jangan membocorkan seluruh isi slide agar pembaca tetap menggeser carousel):
-  * "storytelling":
+  * "storytelling" (batas MAKSIMAL 4.000 karakter termasuk emoji & hashtag sesuai TikTok; aplikasi menambahkan catatan makna / teks lengkap hadis di akhir bila perlu dan otomatis memangkasnya agar total tidak melebihi 4.000):
     1) 110 karakter pertama wajib menjadi hook emosional yang memikat sebelum tombol "...selengkapnya".
     2) Cerita pengantar (backstory) yang relevan dan menyentuh tanpa merangkum poin-poin slide.
     3) Ajakan lembut menggeser hingga slide terakhir.
     4) 1-2 baris doa pendek yang tulus ("Ya Allah... Aamiin.").
     5) Ajakan simpan/bagikan yang personal, lalu SATU pertanyaan komentar (sama dengan "commentPrompt"), lalu 5 hashtag Islami relevan.
-  * "ringkas": 2 baris hook memikat + ajakan menggeser sampai slide terakhir + ajakan simpan/bagikan + satu pertanyaan komentar (sama dengan "commentPrompt") + 5 hashtag.`;
+  * "ringkas" (batas MAKSIMAL 2.200 karakter termasuk emoji & hashtag sesuai Instagram): 2 baris hook memikat + ajakan menggeser sampai slide terakhir + ajakan simpan/bagikan + satu pertanyaan komentar (sama dengan "commentPrompt") + 5 hashtag.`;
 
       const userPrompt = `Berikut adalah materi/dalil yang ditempel oleh pengguna:
 """
@@ -1885,19 +1928,20 @@ Format JSON wajib:
           box.innerHTML = warns.length ? `<strong>⚠ Periksa sebelum publikasi:</strong><ul class="list-disc pl-4 mt-1">${warns.map(w => `<li>${escapeHtml(w).replace(/https:\/\/hadeethenc\.com\/[^\s<]+/g, u => `<a href="${u}" target="_blank" rel="noopener" class="underline">${u}</a>`)}</li>`).join('')}</ul>` : '';
           if (warns.length) showToast(`${warns.length} peringatan kehati-hatian dalil, lihat di atas caption.`, 'warning');
         } catch (e) {}
-        if (appState.carouselData.dalil.catatanMakna && appState.toggles.catatanMakna) {
-          const cd3 = appState.carouselData, line = `📌 Catatan makna: ${cd3.dalil.catatanMakna}`;
-          cd3.captions.storytelling = `${cd3.captions.storytelling}\n\n${line}`.trim();
-          cd3.captions.ringkas = `${cd3.captions.ringkas}\n\n${line}`.trim();
-        }
-        if (appState.carouselData.dalil.trimmed) {
-          const f = appState.carouselData.dalil.fullText, cd2 = appState.carouselData;
-          cd2.captions.storytelling = `${cd2.captions.storytelling}\n\n📖 Teks lengkap ${cd2.dalil.sourceRef}:\n${f.ar}\n\n${f.tr}`.trim();
+        const ftMode = { v: '' };
+        {
+          const cdc = appState.carouselData;
+          const catLine = cdc.dalil.catatanMakna && appState.toggles.catatanMakna ? `📌 Catatan makna: ${cdc.dalil.catatanMakna}` : '';
+          ['storytelling', 'ringkas'].forEach(k => {
+            const extras = [room => (catLine && catLine.length <= room ? catLine : '')];
+            if (k === 'storytelling' && cdc.dalil.trimmed) extras.push(fullTextForCaption(cdc.dalil.sourceRef, cdc.dalil.fullText, ftMode));
+            cdc.captions[k] = fitCaption(cdc.captions[k], extras, CAPTION_LIMITS[k].max);
+          });
         }
         appState.currentSlideIndex = 0;
         refreshAllCanvasAndEditors();
         updateCaptionTextarea();
-        showToast(`Carousel 4:5 & Caption berhasil diracik oleh ${aiLabel()}!`, 'success');
+        showToast(`Carousel 4:5 & Caption berhasil diracik oleh ${aiLabel()}!${ftMode.v && ftMode.v !== 'penuh' ? (ftMode.v === 'terjemah' ? ' Teks Arab hadis lengkap tidak dimuat di caption agar muat batas TikTok.' : ' Teks lengkap hadis dipersingkat agar muat batas TikTok.') : ''}`, 'success');
       } catch (err) {
         showToast(aiError(err), 'error');
       } finally {
@@ -4301,6 +4345,7 @@ Format JSON wajib:
       const textarea = document.getElementById('captionOutputTextarea');
       if (!textarea) return;
       textarea.value = appState.carouselData.captions[appState.activeCaptionTab] || '';
+      updateCaptionCounter();
     }
 
     function triggerSinglePngDownload(canvas, filename) {
@@ -4628,6 +4673,7 @@ Format JSON wajib:
 
       captionTextarea.addEventListener('input', (e) => {
         appState.carouselData.captions[appState.activeCaptionTab] = e.target.value;
+        updateCaptionCounter();
       });
 
       // Copy Caption silently without selecting visible textarea or opening mobile keyboard
