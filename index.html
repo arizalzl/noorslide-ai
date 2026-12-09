@@ -1225,14 +1225,25 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
 
     // ===== Batas karakter caption per platform =====
     // storytelling -> TikTok (caption/deskripsi 4.000 karakter di aplikasi & deskripsi foto; via API video 2.200)
-    // ringkas      -> Instagram (2.200 karakter). Dihitung dengan .length (UTF-16) = cara hitung TikTok, jadi aman untuk keduanya.
-    const CAPTION_LIMITS = { storytelling: { max: 4000, label: 'TikTok' }, ringkas: { max: 2200, label: 'Instagram' } };
+    // ringkas      -> Threads (500 karakter, termasuk emoji & hashtag) agar bisa auto-post ke Threads. Dihitung dengan .length (UTF-16).
+    const CAPTION_LIMITS = { storytelling: { max: 4000, label: 'TikTok' }, ringkas: { max: 500, label: 'Threads' } };
     // base = caption dari AI; extras = fungsi (sisaRuang) => teks tambahan atau '' (urut prioritas, yang terakhir dikorbankan lebih dulu)
     function fitCaption(base, extras, max) {
       let out = String(base || '').trim();
       if (out.length > max) { // sangat jarang: caption AI sendiri melebihi batas -> potong di batas kalimat
-        const cut = out.slice(0, max - 1), i = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('\n'));
-        out = (i > max * 0.6 ? cut.slice(0, i + 1) : cut).trim() + '…';
+        // pertahankan blok hashtag di akhir (jika ada), pangkas hanya badan caption di batas kalimat/baris
+        const m = out.match(/\n\s*((?:#[\p{L}\p{N}_]+[ \t]*)+)$/u);
+        const tags = m ? m[1].trim() : '', bodyIn = m ? out.slice(0, m.index).trim() : out;
+        const room = max - (tags ? tags.length + 2 : 0);
+        if (tags && room >= 80) {
+          const cut = bodyIn.slice(0, room - 1), i = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('? '), cut.lastIndexOf('! '), cut.lastIndexOf('\n'));
+          const body = bodyIn.length <= room ? bodyIn : (i > room * 0.5 ? cut.slice(0, i + 1) : cut.slice(0, Math.max(cut.lastIndexOf(' '), 1)).replace(/[\s,;:]+$/, '') + '…');
+          out = `${body.trim()}\n\n${tags}`;
+        } else {
+          const cut = out.slice(0, max - 1), i = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('\n'));
+          out = (i > max * 0.6 ? cut.slice(0, i + 1) : cut).trim() + '…';
+        }
+        if (out.length > max) out = out.slice(0, max - 1).trim() + '…';
       }
       (extras || []).forEach(fx => {
         const add = fx(max - out.length - 2);
@@ -1766,7 +1777,7 @@ ATURAN PENULISAN SLIDE & CAPTION BERRETENSI TINGGI:
     3) Ajakan lembut menggeser hingga slide terakhir.
     4) 1-2 baris doa pendek yang tulus ("Ya Allah... Aamiin.").
     5) Ajakan simpan/bagikan yang personal, lalu SATU pertanyaan komentar (sama dengan "commentPrompt"), lalu 5 hashtag Islami relevan.
-  * "ringkas" (batas MAKSIMAL 2.200 karakter termasuk emoji & hashtag sesuai Instagram): 2 baris hook memikat + ajakan menggeser sampai slide terakhir + ajakan simpan/bagikan + satu pertanyaan komentar (sama dengan "commentPrompt") + 5 hashtag.`;
+  * "ringkas" (batas KERAS MAKSIMAL 500 karakter TOTAL termasuk spasi, emoji, baris kosong & hashtag, sesuai Threads; targetkan 380-460 karakter dan JANGAN PERNAH melebihi 500): 2 baris hook memikat + ajakan menggeser sampai slide terakhir + ajakan simpan/bagikan singkat + satu pertanyaan komentar singkat (sama dengan "commentPrompt") + 5 hashtag pendek. Tulis padat dan hitung ulang panjangnya sebelum menjawab.`;
 
       const userPrompt = `Berikut adalah materi/dalil yang ditempel oleh pengguna:
 """
