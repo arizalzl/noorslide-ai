@@ -1228,6 +1228,22 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
     // ringkas      -> Threads (500 karakter, termasuk emoji & hashtag) agar bisa auto-post ke Threads. Dihitung dengan .length (UTF-16).
     const CAPTION_LIMITS = { storytelling: { max: 4000, label: 'TikTok' }, ringkas: { max: 500, label: 'Threads' } };
     // base = caption dari AI; extras = fungsi (sisaRuang) => teks tambahan atau '' (urut prioritas, yang terakhir dikorbankan lebih dulu)
+    // Caption AI kadang datang sebagai satu paragraf tanpa enter (terutama "ringkas" yang diminta padat).
+    // Jika tidak ada baris baru sama sekali: pecah per kalimat dengan baris kosong & taruh hashtag di baris terakhir.
+    function tidyCaption(text, max) {
+      const t = String(text || '').replace(/\r\n?/g, '\n').replace(/\\n/g, '\n').trim();
+      if (!t || t.includes('\n')) return t; // sudah berformat, jangan diubah
+      const m = t.match(/(?:^|\s)((?:#[\p{L}\p{N}_]+\s*)+)$/u);
+      const tags = m ? m[1].trim().replace(/\s+/g, ' ') : '';
+      const body = m ? t.slice(0, m.index).trim() : t;
+      const ABBR = /\b(?:QS|Q\.S|HR|H\.R|No|Hal|dll|dsb|dkk|dst|Dr|Prof|SAW|SWT|r\.a|ra|as)$/i;
+      const split = body.replace(/([.!?…]+["”’)]*(?:\s*[\p{Extended_Pictographic}\uFE0F\u200D]+)*)\s+(?=[\p{Lu}\p{Extended_Pictographic}"“])/gu,
+        (all, p1, off, str) => ABBR.test(str.slice(0, off)) ? all : p1 + '\n\n');
+      const out = tags ? `${split}\n\n${tags}` : split;
+      if (out.length <= max) return out;
+      const lite = tags ? `${body}\n\n${tags}` : body; // kalau baris kosong membuat lewat batas, cukup pisahkan hashtag
+      return lite.length <= max ? lite : t;
+    }
     function fitCaption(base, extras, max) {
       let out = String(base || '').trim();
       if (out.length > max) { // sangat jarang: caption AI sendiri melebihi batas -> potong di batas kalimat
@@ -1777,7 +1793,7 @@ ATURAN PENULISAN SLIDE & CAPTION BERRETENSI TINGGI:
     3) Ajakan lembut menggeser hingga slide terakhir.
     4) 1-2 baris doa pendek yang tulus ("Ya Allah... Aamiin.").
     5) Ajakan simpan/bagikan yang personal, lalu SATU pertanyaan komentar (sama dengan "commentPrompt"), lalu 5 hashtag Islami relevan.
-  * "ringkas" (batas KERAS MAKSIMAL 500 karakter TOTAL termasuk spasi, emoji, baris kosong & hashtag, sesuai Threads; targetkan 380-460 karakter dan JANGAN PERNAH melebihi 500): 2 baris hook memikat + ajakan menggeser sampai slide terakhir + ajakan simpan/bagikan singkat + satu pertanyaan komentar singkat (sama dengan "commentPrompt") + 5 hashtag pendek. Tulis padat dan hitung ulang panjangnya sebelum menjawab.`;
+  * "ringkas" (batas KERAS MAKSIMAL 500 karakter TOTAL termasuk spasi, emoji, baris kosong & hashtag, sesuai Threads; targetkan 380-460 karakter dan JANGAN PERNAH melebihi 500): 2 baris hook memikat + ajakan menggeser sampai slide terakhir + ajakan simpan/bagikan singkat + satu pertanyaan komentar singkat (sama dengan "commentPrompt") + 5 hashtag pendek. WAJIB dipisah per bagian dengan baris kosong (tulis \\n\\n di string JSON): hook, ajakan geser, ajakan simpan/bagikan, pertanyaan komentar, lalu hashtag di baris terakhir sendiri. Baris kosong ikut dihitung dalam 500 karakter. Tulis padat dan hitung ulang panjangnya sebelum menjawab.`;
 
       const userPrompt = `Berikut adalah materi/dalil yang ditempel oleh pengguna:
 """
@@ -1946,7 +1962,7 @@ Format JSON wajib:
           ['storytelling', 'ringkas'].forEach(k => {
             const extras = [room => (catLine && catLine.length <= room ? catLine : '')];
             if (k === 'storytelling' && cdc.dalil.trimmed) extras.push(fullTextForCaption(cdc.dalil.sourceRef, cdc.dalil.fullText, ftMode));
-            cdc.captions[k] = fitCaption(cdc.captions[k], extras, CAPTION_LIMITS[k].max);
+            cdc.captions[k] = fitCaption(tidyCaption(cdc.captions[k], CAPTION_LIMITS[k].max), extras, CAPTION_LIMITS[k].max);
           });
         }
         appState.currentSlideIndex = 0;
