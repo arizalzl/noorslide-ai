@@ -1787,6 +1787,7 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
         return;
       }
 
+      if (window.markPendingGenerate) window.markPendingGenerate(true);
       const systemPrompt = `Anda adalah desainer narasi dakwah visual kelas dunia untuk Instagram Carousel 4:5 (high-retention storytelling) dan ahli verifikasi Al-Qur'an & Hadits Shahih/Hasan.
 ${STRICT_SCHOLARLY_GUARDRAILS}
 ATURAN KEHATI-HATIAN DALIL (PRIORITAS TERTINGGI, MENGALAHKAN ATURAN GAYA LAIN):
@@ -2006,6 +2007,7 @@ Format JSON wajib:
         appState.isGeneratingCarousel = false;
         btn.disabled = false;
         btn.innerHTML = originalBtnHtml;
+        if (window.markPendingGenerate) window.markPendingGenerate(false);
       }
     }
 
@@ -5199,7 +5201,7 @@ try {(function () {
               'anthropic-version': '2023-06-01',
               'anthropic-dangerous-direct-browser-access': 'true'
             },
-            body: JSON.stringify({ model, max_tokens: 8192, temperature: 0.2, system: sys, messages: [{ role: 'user', content: userPrompt }] })
+            body: JSON.stringify({ model, max_tokens: 8192, system: sys, messages: [{ role: 'user', content: userPrompt }] })
           });
 
           if (response.ok) {
@@ -5385,6 +5387,92 @@ try {(function () {
     window.addEventListener('DOMContentLoaded', sync);
     sync();
   })();
+</script>
+
+<script id="noorslide-background-resilience">
+/* Ketahanan saat aplikasi di-minimize: (1) tahan layar menyala selama AI bekerja, (2) request AI yang gagal karena
+   browser di latar belakang otomatis diulang saat halaman dibuka lagi, (3) proses generate yang terputus bisa dilanjutkan. */
+(function () {
+  const AI_HOSTS = /^https:\/\/(api\.anthropic\.com|generativelanguage\.googleapis\.com)\//;
+  const origFetch = window.fetch.bind(window);
+  let lock = null, inflight = 0;
+
+  async function acquire() {
+    try {
+      if ('wakeLock' in navigator && !lock && document.visibilityState === 'visible') {
+        lock = await navigator.wakeLock.request('screen');
+        lock.addEventListener('release', () => { lock = null; });
+      }
+    } catch (e) { lock = null; }
+  }
+  function release() { if (lock) { try { lock.release(); } catch (e) {} lock = null; } }
+  const ready = () => document.visibilityState === 'visible' && navigator.onLine !== false;
+  const waitReady = () => new Promise(res => {
+    if (ready()) return res();
+    const on = () => { if (ready()) { document.removeEventListener('visibilitychange', on); window.removeEventListener('online', on); res(); } };
+    document.addEventListener('visibilitychange', on); window.addEventListener('online', on);
+  });
+  // Wake lock dilepas otomatis saat tab disembunyikan; ambil lagi saat kembali
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && inflight > 0) acquire(); });
+
+  window.fetch = async function (input, init) {
+    const url = typeof input === 'string' ? input : ((input && input.url) || '');
+    if (!AI_HOSTS.test(url)) return origFetch(input, init);
+    inflight++; acquire();
+    try {
+      for (let n = 0; ; n++) {
+        let wasHidden = document.visibilityState === 'hidden', hiddenAt = wasHidden ? Date.now() : 0;
+        let reason = '', grace = null;
+        const ctl = new AbortController();
+        // Batas waktu per percobaan: koneksi yang macet di latar belakang tidak akan pernah selesai sendiri
+        const hard = setTimeout(() => { reason = 'timeout'; ctl.abort(); }, 180000);
+        const onVis = () => {
+          if (document.visibilityState === 'hidden') { wasHidden = true; hiddenAt = hiddenAt || Date.now(); return; }
+          const away = hiddenAt ? Date.now() - hiddenAt : 0; hiddenAt = 0;
+          // Sempat di latar belakang >5 detik: beri waktu 4 detik untuk lanjut; bila masih menggantung, putus & kirim ulang
+          if (away > 5000) { clearTimeout(grace); grace = setTimeout(() => { reason = 'stalled'; ctl.abort(); }, 4000); }
+        };
+        document.addEventListener('visibilitychange', onVis);
+        try {
+          if (wasHidden) await waitReady();
+          const res = await origFetch(input, Object.assign({}, init, { signal: ctl.signal }));
+          clearTimeout(grace);
+          return res;
+        } catch (err) {
+          const aborted = err && err.name === 'AbortError' && reason;
+          const net = err instanceof TypeError && (wasHidden || document.visibilityState === 'hidden');
+          if ((aborted || net) && n < 3) {
+            if (window.showToast) { try { showToast('Koneksi AI terputus saat di latar belakang, menyambung ulang...', 'info'); } catch (e) {} }
+            await waitReady(); continue;
+          }
+          throw err;
+        } finally { clearTimeout(hard); clearTimeout(grace); document.removeEventListener('visibilitychange', onVis); }
+      }
+    } finally { inflight--; if (!inflight) release(); }
+  };
+
+  // Penanda proses generate yang sedang berjalan (bertahan walau tab dimatikan sistem)
+  const PK = 'noorslide_pending_v1';
+  window.markPendingGenerate = function (on) {
+    try {
+      if (on) { if (window.saveDraftNow) window.saveDraftNow(); localStorage.setItem(PK, JSON.stringify({ ts: Date.now() })); }
+      else localStorage.removeItem(PK);
+    } catch (e) {}
+  };
+  window.addEventListener('DOMContentLoaded', () => {
+    let x = null;
+    try { x = JSON.parse(localStorage.getItem(PK) || 'null'); } catch (e) {}
+    if (!x) return;
+    try { localStorage.removeItem(PK); } catch (e) {}
+    const box = document.getElementById('inputUnifiedDalil'), btn = document.getElementById('generateCarouselBtn');
+    if (!x.ts || Date.now() - x.ts > 30 * 60 * 1000 || !box || !box.value.trim() || !btn) return;
+    const b = document.createElement('div');
+    b.className = 'mb-3 p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-900 flex items-center justify-between gap-3';
+    b.innerHTML = '<span>Proses generate sebelumnya terputus (halaman ditutup/di-minimize terlalu lama). Materi Anda sudah dipulihkan.</span><button type="button" class="shrink-0 px-3 py-1.5 rounded-lg bg-[#163020] text-[#F2D16B] font-bold">Lanjutkan Generate</button>';
+    b.querySelector('button').addEventListener('click', () => { b.remove(); generateFullCarouselWithAI(); });
+    btn.parentElement.insertBefore(b, btn);
+  });
+})();
 </script>
 </body>
 </html>
