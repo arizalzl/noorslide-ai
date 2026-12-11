@@ -1530,6 +1530,36 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
     const REC_HISTORY_KEY = 'noorslide_rec_history_v1';
     const REC_HISTORY_MAX = 600;
     function loadRecHistory() { try { const a = JSON.parse(localStorage.getItem(REC_HISTORY_KEY) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+    // Hasil 5 rekomendasi hari ini disimpan di browser, supaya tidak hilang saat halaman ditutup/dibuka lagi
+    const DAILY_RECS_KEY = 'noorslide_daily_recs_v1';
+    const todayKey = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+    function saveDailyRecs(items, subtitle) { try { localStorage.setItem(DAILY_RECS_KEY, JSON.stringify({ date: todayKey(), items, subtitle })); } catch (e) {} }
+    function restoreDailyRecs() {
+      try {
+        const x = JSON.parse(localStorage.getItem(DAILY_RECS_KEY) || 'null');
+        if (!x || x.date !== todayKey() || !Array.isArray(x.items) || !x.items.length) return false;
+        appState.dailyRecommendations = x.items;
+        const sub = document.getElementById('dailyMomentumSubtitle');
+        if (sub && x.subtitle) sub.textContent = x.subtitle;
+        renderDailyRecommendationsList();
+        return true;
+      } catch (e) { return false; }
+    }
+    // Hasil pencarian dalil per topik juga disimpan sampai diganti pencarian baru atau disembunyikan
+    const SEARCH_RESULTS_KEY = 'noorslide_search_results_v1';
+    function saveSearchResults(topic, items) { try { localStorage.setItem(SEARCH_RESULTS_KEY, JSON.stringify({ topic, items })); } catch (e) {} }
+    window.clearSavedSearchResults = function () { try { localStorage.removeItem(SEARCH_RESULTS_KEY); } catch (e) {} };
+    function restoreSearchResults() {
+      try {
+        const x = JSON.parse(localStorage.getItem(SEARCH_RESULTS_KEY) || 'null');
+        if (!x || !Array.isArray(x.items) || !x.items.length) return false;
+        appState.searchResults = x.items;
+        const inp = document.getElementById('topicSearchInput');
+        if (inp && !inp.value && x.topic) inp.value = x.topic;
+        renderSearchResultsList(x.topic || '', true);
+        return true;
+      } catch (e) { return false; }
+    }
     function saveRecHistory(keys) { try { localStorage.setItem(REC_HISTORY_KEY, JSON.stringify(keys.slice(-REC_HISTORY_MAX))); } catch (e) {} }
 
     // Ambil kandidat: skor kata kunci -> kolam teratas (pool) -> diacak -> ambil perType. Kolam besar + acak = variasi tiap muat.
@@ -1669,6 +1699,7 @@ ATURAN KETAT KEABSAHAN DALIL (WAJIB DIPATUHI 100%):
         appState.dailyRecommendations = items;
         const sub = document.getElementById('dailyMomentumSubtitle');
         if (sub) sub.textContent = `${h.gregorianFormatted} • ${h.formatted}`;
+        saveDailyRecs(items, `${h.gregorianFormatted} • ${h.formatted}`);
         renderDailyRecommendationsList();
         showToast(`${items.length} rekomendasi dalil dimuat dari dataset QuranEnc & HadeethEnc.`, 'success');
       } catch (err) {
@@ -2119,7 +2150,8 @@ Format JSON wajib:
         .join('');
     }
 
-    function renderSearchResultsList(searchedTopic) {
+    function renderSearchResultsList(searchedTopic, skipSave) {
+      if (!skipSave) saveSearchResults(searchedTopic, appState.searchResults);
       const container = document.getElementById('topicSearchResultsContainer');
       if (!container) return;
       container.classList.remove('hidden');
@@ -2130,7 +2162,7 @@ Format JSON wajib:
           </span>
           <button
             type="button"
-            onclick="document.getElementById('topicSearchResultsContainer').classList.add('hidden')"
+            onclick="document.getElementById('topicSearchResultsContainer').classList.add('hidden'); clearSavedSearchResults()"
             class="text-xs text-[#66786C] hover:text-[#163020] font-semibold"
           >
             Sembunyikan
@@ -4787,6 +4819,8 @@ Format JSON wajib:
     window.addEventListener('DOMContentLoaded', () => {
       detectRealTimeHijriAndGregorian();
       initializeEventListeners();
+      restoreDailyRecs();
+      restoreSearchResults();
       updateCaptionTextarea();
       refreshAllCanvasAndEditors();
 
@@ -4840,7 +4874,15 @@ function getTemplateInstruction() { const v = document.getElementById('selectSto
       + '<div class="text-xs font-bold text-[#163020] mt-3 mb-1.5">Pertanyaan komentar (tampil di slide Rangkuman):</div><div class="text-xs text-[#163020] bg-[#F7F3EB] border border-[#DED6C6] rounded-xl p-2.5 mb-1.5">' + esc(d.closing && d.closing.commentPrompt) + '</div><button type="button" id="addCommentQ" class="' + btn + '">➕ Tambahkan ke caption</button>';
   }
   window.updateDensityNote = density;
-  const _r = refreshAllCanvasAndEditors; refreshAllCanvasAndEditors = function () { _r.apply(this, arguments); density(); try { localStorage.setItem('noorslide_draft_v1', JSON.stringify(appState.carouselData)); } catch (e) {} };
+  // Draf baru boleh disimpan SETELAH draf lama selesai dipulihkan (sebelumnya data bawaan menimpa draf saat halaman dibuka)
+  window.__draftReady = false;
+  function saveDraftNow() {
+    if (!window.__draftReady) return;
+    try { localStorage.setItem('noorslide_draft_v1', JSON.stringify(appState.carouselData)); } catch (e) {}
+    try { const u = $('inputUnifiedDalil'); localStorage.setItem('noorslide_ui_v1', JSON.stringify({ unified: u ? u.value : '', pinned: appState.pinnedDalil || null })); } catch (e) {}
+  }
+  window.saveDraftNow = saveDraftNow;
+  const _r = refreshAllCanvasAndEditors; refreshAllCanvasAndEditors = function () { _r.apply(this, arguments); density(); saveDraftNow(); };
   const _u = updateCaptionTextarea; updateCaptionTextarea = function () { _u.apply(this, arguments); hookPreview(); tools(); };
   window.addEventListener('DOMContentLoaded', () => {
     const sel = 'mt-1 w-full rounded-xl border border-[#D4CCB8] bg-[#F7F3EB] p-2 text-xs font-semibold text-[#163020]';
@@ -4864,7 +4906,21 @@ function getTemplateInstruction() { const v = document.getElementById('selectSto
     if (!d.coverAlternatives) d.coverAlternatives = [{ title: 'Kenapa Hati Tetap Kosong Padahal Semua Sudah Ada?', highlightKeyword: 'Kosong' }, { title: 'Bukan Kurang Harta, Tetapi Kurang Dekat dengan-Nya', highlightKeyword: 'Dekat' }, { title: 'Kita Sibuk Mengisi Dunia, Lupa Menenangkan Jiwa', highlightKeyword: 'Menenangkan' }];
     if (!d.extras) d.extras = { firstComment: 'Semoga bermanfaat 🤍 #KetenanganHati #Dzikir #Tawakal #NasihatIslami #SelfReminder', altText: 'Carousel Islami tentang ketenangan hati lewat dzikir, dengan dalil QS. Ar-Ra’d: 28.', ctaVariants: ['Tag sahabatmu yang butuh pengingat ini 🤍', 'Simpan untuk dibaca lagi saat hati gelisah.', 'Bagikan agar kebaikannya mengalir.'] };
     try { const x = JSON.parse(localStorage.getItem('noorslide_draft_v1') || 'null'); if (x && x.cover && Array.isArray(x.points) && x.dalil && x.closing && x.captions) Object.assign(d, x); } catch (e) {}
+    try {
+      const u = JSON.parse(localStorage.getItem('noorslide_ui_v1') || 'null');
+      if (u) {
+        if (u.unified && $('inputUnifiedDalil') && !$('inputUnifiedDalil').value) $('inputUnifiedDalil').value = u.unified;
+        if (u.pinned) appState.pinnedDalil = u.pinned;
+      }
+    } catch (e) {}
+    window.__draftReady = true;
     refreshAllCanvasAndEditors(); updateCaptionTextarea();
+    // Simpan juga saat mengetik/edit (debounce) dan saat tab disembunyikan/ditutup (penting di HP)
+    let _t; const later = () => { clearTimeout(_t); _t = setTimeout(saveDraftNow, 400); };
+    document.addEventListener('input', later, true);
+    document.addEventListener('change', later, true);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveDraftNow(); });
+    window.addEventListener('pagehide', saveDraftNow);
   });
 })();
   </script>
