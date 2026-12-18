@@ -1013,7 +1013,11 @@
       return JSON.parse(cleaned);
     }
 
-    async function callGeminiWithFallback({ systemPrompt, userPrompt }) {
+    // Tingkat berpikir Gemini 4: 'medium' untuk tugas memilih/memeriksa dalil, 'low' untuk lainnya (kata kunci, judul, carousel, caption)
+    const GEMINI_TIMEOUT_MS = 60000;
+    function thinkingLevelFor(task) { return /^(Memilih|Mendeteksi)/.test(String(task || '')) ? 'medium' : 'low'; }
+
+    async function callGeminiWithFallback({ systemPrompt, userPrompt, task }) {
       const apiKey = appState.apiKey.trim();
       if (!apiKey) {
         throw new Error('Silakan masukkan Google Gemini API Key Anda terlebih dahulu.');
@@ -1046,6 +1050,7 @@
         const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 
         for (let attempt = 0; attempt < 3; attempt++) {
+          let timer = null;
           try {
             updateModelStatusIndicator('loading', `AI: ${model}${attempt > 0 ? ` (Retry ${attempt})` : ''}...`);
 
@@ -1061,18 +1066,24 @@
               ],
               generationConfig: {
                 temperature: 0.2,
-                responseMimeType: 'application/json'
+                responseMimeType: 'application/json',
+                // thinkingLevel hanya dikirim ke model Gemini 4 (Hydrogen); model cadangan 3.x memakai pengaturan bawaannya
+                ...(/^gemini-4/.test(model) ? { thinkingConfig: { thinkingLevel: thinkingLevelFor(task) } } : {})
               }
             };
 
+            const ctl = new AbortController();
+            timer = setTimeout(() => ctl.abort(), GEMINI_TIMEOUT_MS);
             const response = await fetch(endpoint, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-              body: JSON.stringify(payload)
+              body: JSON.stringify(payload),
+              signal: ctl.signal
             });
 
             if (response.ok) {
               const data = await response.json();
+              clearTimeout(timer);
               const textOutput = data?.candidates?.[0]?.content?.parts?.[0]?.text;
               if (!textOutput) {
                 throw new Error('Struktur respons Gemini tidak memiliki teks.');
@@ -1087,6 +1098,7 @@
             try {
               errBody = await response.json();
             } catch (e) {}
+            clearTimeout(timer);
             const apiMsg = errBody?.error?.message || `HTTP ${response.status}`;
 
             if (
@@ -1112,6 +1124,13 @@
             errors.push(lastError.message);
             break;
           } catch (err) {
+            clearTimeout(timer);
+            if (err && err.name === 'AbortError') {
+              // Timeout: jangan diulang pada model yang sama, langsung coba model berikutnya
+              lastError = new Error(`Model ${model} tidak merespons dalam ${GEMINI_TIMEOUT_MS / 1000} detik`);
+              errors.push(lastError.message);
+              break;
+            }
             lastError = err;
             errors.push('Model ' + model + ': ' + err.message);
             if (attempt >= 1 && /Failed to fetch|NetworkError|Load failed/i.test(err.message || '')) { updateModelStatusIndicator('error', 'Koneksi diblokir'); throw new Error('Koneksi ke server Google diblokir. Biasanya karena file dibuka di dalam pratinjau aplikasi Claude. Simpan file, lalu buka di Chrome/Safari, bukan di pratinjau. Jika tetap gagal, matikan ad-blocker/VPN/DNS privat.'); }
