@@ -1014,14 +1014,13 @@
       return JSON.parse(cleaned);
     }
 
-    // Tingkat berpikir Gemini 4: 'medium' untuk tugas memilih/memeriksa dalil, 'low' untuk lainnya (kata kunci, judul, carousel, caption)
+    // Tangga thinking level Gemini 4 (Helium & Hydrogen): dimulai dari level pertama, turun ke level berikutnya
+    // bila server sibuk (timeout atau HTTP 503). Error 429 (kuota habis) tidak menurunkan level, langsung pindah model.
+    //  - Tugas "Memperluas kata kunci": medium -> low
+    //  - Semua tugas lain (memilih dalil, carousel, judul, ide topik): high -> medium
     const GEMINI_TIMEOUT_MS = 60000;
-    function thinkingLevelFor(task, model) {
-      const t = String(task || '');
-      if (/^(Memilih|Mendeteksi)/.test(t)) return 'medium';
-      // MINIMAL hanya didukung gemini-helium (di Hydrogen menghasilkan error 400); tugas ringan seperti kata kunci cukup MINIMAL
-      if (/^gemini-helium/.test(model) && /^Memperluas kata kunci/.test(t)) return 'minimal';
-      return 'low';
+    function thinkingLadderFor(task) {
+      return /^Memperluas kata kunci/.test(String(task || '')) ? ['medium', 'low'] : ['high', 'medium'];
     }
 
     async function callGeminiWithFallback({ systemPrompt, userPrompt, task }) {
@@ -1052,14 +1051,32 @@
         if (usable.length) chain = usable;
       } catch (e) { if (/ditolak Google/.test(e.message)) throw e; }
 
+      let switchNote = '';
       for (let mIdx = 0; mIdx < chain.length; mIdx++) {
         const model = chain[mIdx];
         const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+        // Model 3.x tidak menerima thinkingLevel di aplikasi ini, jadi tidak ada level yang bisa diturunkan
+        const ladder = /^gemini-(4|helium)/.test(model) ? thinkingLadderFor(task) : [null];
+        let levelIdx = 0;
+        let note = switchNote;   // alasan terakhir yang tampil di indikator
+        let lastReason = '';     // alasan kegagalan model ini (dipakai saat pindah model)
+        const downgrade = (reason) => {
+          if (levelIdx >= ladder.length - 1) return false;
+          const from = ladder[levelIdx];
+          levelIdx++;
+          note = reason;
+          showToast(`⬇️ ${model}: thinking ${from} → ${ladder[levelIdx]} karena ${reason}`, 'warning');
+          return true;
+        };
 
         for (let attempt = 0; attempt < 3; attempt++) {
           let timer = null;
           try {
-            updateModelStatusIndicator('loading', `AI: ${model}${attempt > 0 ? ` (Retry ${attempt})` : ''}...`);
+            const _parts = [];
+            if (ladder[levelIdx]) _parts.push(levelIdx > 0 ? `${ladder[levelIdx]} ⬇ dari ${ladder[0]}` : ladder[levelIdx]);
+            if (note) _parts.push(note);
+            if (attempt > 0) _parts.push(`Retry ${attempt}`);
+            updateModelStatusIndicator('loading', `AI: ${model}${_parts.length ? ` (${_parts.join(' • ')})` : ''}...`);
 
             const payload = {
               systemInstruction: {
@@ -1076,7 +1093,7 @@
                 ...(/^gemini-helium/.test(model) ? {} : { temperature: 0.2 }),
                 responseMimeType: 'application/json',
                 // thinkingLevel hanya dikirim ke model Gemini 4 (Helium & Hydrogen); model cadangan 3.x memakai pengaturan bawaannya
-                ...(/^gemini-(4|helium)/.test(model) ? { thinkingConfig: { thinkingLevel: thinkingLevelFor(task, model) } } : {})
+                ...(ladder[levelIdx] ? { thinkingConfig: { thinkingLevel: ladder[levelIdx] } } : {})
               }
             };
 
@@ -1098,7 +1115,8 @@
               }
               const parsed = extractJsonFromGeminiText(textOutput);
               appState.activeModel = model;
-              updateModelStatusIndicator('ready', `Aktif: ${model}`);
+              updateModelStatusIndicator('ready', `Aktif: ${model}${ladder[levelIdx] ? ' • ' + ladder[levelIdx] : ''}`);
+              if (levelIdx > 0 || mIdx > 0) showToast(`✅ Berhasil memakai ${model}${ladder[levelIdx] ? ' • thinking ' + ladder[levelIdx] : ''}${mIdx > 0 ? ' (model cadangan)' : ''}${levelIdx > 0 ? ' (level diturunkan)' : ''}`, 'success');
               return parsed;
             }
 
@@ -1118,8 +1136,13 @@
             }
 
             if (response.status === 429 || response.status === 503) {
-              lastError = new Error(`Model ${model} sibuk (${response.status}): ${apiMsg}`);
+              const why = response.status === 429 ? '429 kuota habis' : '503 server penuh';
+              lastReason = why;
+              note = why;
+              lastError = new Error(`Model ${model} ${response.status === 429 ? 'kuota habis' : 'server penuh'} (${response.status}): ${apiMsg}`);
               errors.push(lastError.message);
+              // Server penuh (503): turunkan thinking level agar permintaan lebih ringan; 429 (kuota) tidak diturunkan
+              if (response.status === 503) downgrade(why);
               if (attempt < 2) {
                 const backoffMs = 1000 * Math.pow(2, attempt);
                 await new Promise(resolve => setTimeout(resolve, backoffMs));
@@ -1128,18 +1151,24 @@
               break;
             }
 
-            lastError = new Error(`Model ${model}: ${apiMsg}`);
+            lastReason = `HTTP ${response.status}`;
+            lastError = new Error(`Model ${model} ditolak (${response.status}): ${apiMsg}`);
             errors.push(lastError.message);
             break;
           } catch (err) {
             clearTimeout(timer);
             if (err && err.name === 'AbortError') {
-              // Timeout: jangan diulang pada model yang sama, langsung coba model berikutnya
-              lastError = new Error(`Model ${model} tidak merespons dalam ${GEMINI_TIMEOUT_MS / 1000} detik`);
+              // Timeout: bila masih ada level lebih rendah, ulang di model yang sama dengan level itu; jika tidak, pindah model
+              const why = `timeout ${GEMINI_TIMEOUT_MS / 1000} dtk`;
+              lastReason = why;
+              lastError = new Error(`Model ${model}${ladder[levelIdx] ? ' [' + ladder[levelIdx] + ']' : ''} tidak merespons (${why})`);
               errors.push(lastError.message);
+              if (downgrade(why)) continue;
               break;
             }
             lastError = err;
+            lastReason = String(err.message || 'error').replace(/[()]/g, '').slice(0, 60);
+            note = lastReason;
             errors.push('Model ' + model + ': ' + err.message);
             if (attempt >= 1 && /Failed to fetch|NetworkError|Load failed/i.test(err.message || '')) { updateModelStatusIndicator('error', 'Koneksi diblokir'); throw new Error('Koneksi ke server Google diblokir. Biasanya karena file dibuka di dalam pratinjau aplikasi Claude. Simpan file, lalu buka di Chrome/Safari, bukan di pratinjau. Jika tetap gagal, matikan ad-blocker/VPN/DNS privat.'); }
             if (err.message && err.message.includes('API Key Gemini tidak valid')) {
@@ -1150,6 +1179,14 @@
               await new Promise(resolve => setTimeout(resolve, backoffMs));
             }
           }
+        }
+        // Model ini gagal total: jelaskan kenapa pindah ke model berikutnya
+        if (mIdx < chain.length - 1) {
+          const nextModel = chain[mIdx + 1];
+          const why = lastReason || 'gagal';
+          switchNote = `setelah ${model} gagal: ${why}`;
+          showToast(`🔁 Pindah model: ${model} → ${nextModel} karena ${why}`, 'warning');
+          updateModelStatusIndicator('loading', `AI: ${nextModel} (${switchNote})...`);
         }
       }
 
@@ -5199,6 +5236,7 @@ try {(function () {
   function friendly(provider, raw) {
     raw = String(raw || '');
     const name = PNAME[provider] || 'AI';
+    if (/^Semua model gagal/.test(raw)) return raw;
     if (/diblokir|tidak valid|ditolak/i.test(raw) && raw.length < 400) return raw;
     if (isQuotaText(raw)) {
       const t = fmtReset(raw);
