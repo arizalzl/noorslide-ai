@@ -632,6 +632,7 @@
 
     // 1. GEMINI MODEL FALLBACK CHAIN & DEVICE STORAGE KEY
     const GEMINI_MODEL_CHAIN = [
+      'gemini-helium',
       'gemini-4-hydrogen',
       'gemini-3.8-flash',
       'gemini-3.7-flash',
@@ -1015,7 +1016,13 @@
 
     // Tingkat berpikir Gemini 4: 'medium' untuk tugas memilih/memeriksa dalil, 'low' untuk lainnya (kata kunci, judul, carousel, caption)
     const GEMINI_TIMEOUT_MS = 60000;
-    function thinkingLevelFor(task) { return /^(Memilih|Mendeteksi)/.test(String(task || '')) ? 'medium' : 'low'; }
+    function thinkingLevelFor(task, model) {
+      const t = String(task || '');
+      if (/^(Memilih|Mendeteksi)/.test(t)) return 'medium';
+      // MINIMAL hanya didukung gemini-helium (di Hydrogen menghasilkan error 400); tugas ringan seperti kata kunci cukup MINIMAL
+      if (/^gemini-helium/.test(model) && /^Memperluas kata kunci/.test(t)) return 'minimal';
+      return 'low';
+    }
 
     async function callGeminiWithFallback({ systemPrompt, userPrompt, task }) {
       const apiKey = appState.apiKey.trim();
@@ -1065,10 +1072,11 @@
                 }
               ],
               generationConfig: {
-                temperature: 0.2,
+                // temperature diabaikan oleh gemini-helium, jadi hanya dikirim ke model lain
+                ...(/^gemini-helium/.test(model) ? {} : { temperature: 0.2 }),
                 responseMimeType: 'application/json',
-                // thinkingLevel hanya dikirim ke model Gemini 4 (Hydrogen); model cadangan 3.x memakai pengaturan bawaannya
-                ...(/^gemini-4/.test(model) ? { thinkingConfig: { thinkingLevel: thinkingLevelFor(task) } } : {})
+                // thinkingLevel hanya dikirim ke model Gemini 4 (Helium & Hydrogen); model cadangan 3.x memakai pengaturan bawaannya
+                ...(/^gemini-(4|helium)/.test(model) ? { thinkingConfig: { thinkingLevel: thinkingLevelFor(task, model) } } : {})
               }
             };
 
