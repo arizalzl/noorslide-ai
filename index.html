@@ -2065,6 +2065,7 @@ Format JSON wajib:
         refreshAllCanvasAndEditors();
         updateCaptionTextarea();
         showToast(`Carousel 4:5 & Caption berhasil diracik oleh ${aiLabel()}!${ftMode.v && ftMode.v !== 'penuh' ? (ftMode.v === 'terjemah' ? ' Teks Arab hadis lengkap tidak dimuat di caption agar muat batas TikTok.' : ' Teks lengkap hadis dipersingkat agar muat batas TikTok.') : ''}`, 'success');
+        if (window.autoSaveDraft) window.autoSaveDraft();
       } catch (err) {
         showToast(aiError(err), 'error');
       } finally {
@@ -4946,6 +4947,7 @@ function getTemplateInstruction() { const v = document.getElementById('selectSto
     if (!window.__draftReady) return;
     try { localStorage.setItem('noorslide_draft_v1', JSON.stringify(appState.carouselData)); } catch (e) {}
     try { const u = $('inputUnifiedDalil'); localStorage.setItem('noorslide_ui_v1', JSON.stringify({ unified: u ? u.value : '', pinned: appState.pinnedDalil || null })); } catch (e) {}
+    try { if (window.syncAutoDraft) window.syncAutoDraft(); } catch (e) {}
   }
   window.saveDraftNow = saveDraftNow;
   const _r = refreshAllCanvasAndEditors; refreshAllCanvasAndEditors = function () { _r.apply(this, arguments); density(); saveDraftNow(); };
@@ -5168,16 +5170,46 @@ try {(function () {
   const DK = 'noorslide_drafts_v1';
   const ld = () => { try { return JSON.parse(localStorage.getItem(DK) || '{}'); } catch (e) { return {}; } };
   const sv = o => { try { localStorage.setItem(DK, JSON.stringify(o)); } catch (e) { showToast('Penyimpanan penuh', 'error'); } };
+  // ===== Simpan otomatis: setiap carousel selesai dibuat langsung masuk daftar draf; edit berikutnya ikut memperbarui draf itu =====
+  const AKEY = 'noorslide_autokey_v1', MAX_DRAFTS = 20;
+  const setAutoKey = k => { window.__autoDraftKey = k || null; try { k ? localStorage.setItem(AKEY, k) : localStorage.removeItem(AKEY); } catch (e) {} };
+  try { window.__autoDraftKey = localStorage.getItem(AKEY) || null; } catch (e) { window.__autoDraftKey = null; }
+  function putDrafts(o) { // bila penyimpanan penuh, buang draf terlama lalu coba lagi
+    for (let i = 0; i < 8; i++) {
+      try { localStorage.setItem(DK, JSON.stringify(o)); return true; } catch (e) {
+        const ks = Object.keys(o).sort((a, c) => o[a].ts - o[c].ts);
+        if (ks.length <= 1) return false;
+        delete o[ks[0]];
+      }
+    }
+    return false;
+  }
+  window.autoSaveDraft = function () {
+    try {
+      const d = appState.carouselData; if (!d || !d.cover) return;
+      const o = ld(), name = (d.cover.title || 'Draf').slice(0, 40) + ' • ' + new Date().toLocaleString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+      o[name] = { ts: Date.now(), data: JSON.parse(JSON.stringify(d)) };
+      Object.keys(o).sort((a, c) => o[c].ts - o[a].ts).slice(MAX_DRAFTS).forEach(k => delete o[k]);
+      if (putDrafts(o)) { setAutoKey(name); drawDrafts(); showToast('💾 Carousel otomatis tersimpan di Draf Tersimpan', 'success'); }
+      else showToast('Carousel gagal disimpan otomatis: penyimpanan browser penuh. Hapus draf lama.', 'error');
+    } catch (e) {}
+  };
+  window.syncAutoDraft = function () { // dipanggil setiap ada perubahan; senyap, tanpa notifikasi
+    const k = window.__autoDraftKey;
+    if (!k || appState.isGeneratingCarousel) return;
+    const o = ld(); if (!o[k]) return;
+    o[k] = { ts: o[k].ts, data: JSON.parse(JSON.stringify(appState.carouselData)) };
+    putDrafts(o);
+  };
   function drawDrafts() { const o = ld(), sel = $('draftSel'); sel.innerHTML = ''; Object.keys(o).sort((a, b) => o[b].ts - o[a].ts).forEach(k => { const op = document.createElement('option'); op.value = k; op.textContent = k; sel.appendChild(op); }); if (!sel.options.length) { const op = document.createElement('option'); op.textContent = '(belum ada draf)'; op.value = ''; sel.appendChild(op); } }
   window.addEventListener('DOMContentLoaded', () => {
     const so = $('selectStoryTemplate'); if (so && !so.querySelector('[value="kuis"]')) so.insertAdjacentHTML('beforeend', '<option value="kuis">Kuis Benar/Salah</option>');
     const b = 'px-3 py-1.5 rounded-lg bg-[#EFE9DC] hover:bg-[#E4DAC4] text-[#163020] text-xs font-bold border border-[#D4CCB8]';
     const sec = document.createElement('section'); sec.className = 'bg-[#FCFBF7] rounded-3xl border border-[#DFD8C8] shadow-sm p-5';
-    sec.innerHTML = '<h2 class="font-playfair text-base font-bold text-[#163020] mb-3">💾 Draf Tersimpan</h2><div class="flex flex-wrap gap-2 items-center"><button id="draftSave" type="button" class="' + b + '">Simpan draf ini</button><select id="draftSel" aria-label="Pilih draf" class="flex-1 min-w-[140px] rounded-lg border border-[#D4CCB8] bg-[#F7F3EB] p-1.5 text-xs"></select><button id="draftLoad" type="button" class="' + b + '">Muat</button><button id="draftDel" type="button" class="' + b + '">Hapus</button></div>';
+    sec.innerHTML = '<h2 class="font-playfair text-base font-bold text-[#163020] mb-3">💾 Draf Tersimpan</h2><div class="flex flex-wrap gap-2 items-center"><span class="w-full text-[11px] text-[#5C6B5E]">Tersimpan otomatis setiap carousel selesai dibuat, dan ikut diperbarui saat Anda mengedit.</span><select id="draftSel" aria-label="Pilih draf" class="flex-1 min-w-[140px] rounded-lg border border-[#D4CCB8] bg-[#F7F3EB] p-1.5 text-xs"></select><button id="draftLoad" type="button" class="' + b + '">Muat</button><button id="draftDel" type="button" class="' + b + '">Hapus</button></div>';
     ($('retentionTools') || $('captionOutputTextarea').closest('section')).insertAdjacentElement('afterend', sec); drawDrafts();
-    $('draftSave').addEventListener('click', () => { const o = ld(), d = appState.carouselData, name = (d.cover.title || 'Draf').slice(0, 40) + ' • ' + new Date().toLocaleDateString('id-ID'); o[name] = { ts: Date.now(), data: JSON.parse(JSON.stringify(d)) }; Object.keys(o).sort((a, c) => o[c].ts - o[a].ts).slice(20).forEach(k => delete o[k]); sv(o); drawDrafts(); showToast('Draf tersimpan', 'success'); });
-    $('draftLoad').addEventListener('click', () => { const k = $('draftSel').value, x = ld()[k]; if (!x) return; Object.assign(appState.carouselData, JSON.parse(JSON.stringify(x.data))); appState.currentSlideIndex = 0; refreshAllCanvasAndEditors(); updateCaptionTextarea(); showToast('Draf dimuat', 'success'); });
-    $('draftDel').addEventListener('click', () => { const o = ld(), k = $('draftSel').value; if (o[k]) { delete o[k]; sv(o); drawDrafts(); showToast('Draf dihapus', 'info'); } });
+    $('draftLoad').addEventListener('click', () => { const k = $('draftSel').value, x = ld()[k]; if (!x) return; setAutoKey(k); Object.assign(appState.carouselData, JSON.parse(JSON.stringify(x.data))); appState.currentSlideIndex = 0; refreshAllCanvasAndEditors(); updateCaptionTextarea(); showToast('Draf dimuat', 'success'); });
+    $('draftDel').addEventListener('click', () => { const o = ld(), k = $('draftSel').value; if (o[k]) { delete o[k]; sv(o); if (k === window.__autoDraftKey) setAutoKey(null); drawDrafts(); showToast('Draf dihapus', 'info'); } });
     // 6. Kalender: usulan topik oleh AI
     const cl = $('calList');
     if (cl) {
