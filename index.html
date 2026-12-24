@@ -609,6 +609,7 @@
               <span>📋 Salin Caption</span>
             </button>
           </div>
+          <div id="altTextPerSlide" class="mt-4 pt-4 border-t border-[#DED6C6]"></div>
         </section>
 
       </div>
@@ -1016,11 +1017,11 @@
 
     // Tangga thinking level Gemini 4 (Helium & Hydrogen): dimulai dari level pertama, turun ke level berikutnya
     // bila server sibuk (timeout atau HTTP 503). Error 429 (kuota habis) tidak menurunkan level, langsung pindah model.
-    //  - Tugas "Memperluas kata kunci": medium -> low
+    //  - Tugas "Memperluas kata kunci" dan "Menyusun alt text per slide": medium -> low
     //  - Semua tugas lain (memilih dalil, carousel, judul, ide topik): high -> medium
     const GEMINI_TIMEOUT_MS = 60000;
     function thinkingLadderFor(task) {
-      return /^Memperluas kata kunci/.test(String(task || '')) ? ['medium', 'low'] : ['high', 'medium'];
+      return /^(Memperluas kata kunci|Menyusun alt text)/.test(String(task || '')) ? ['medium', 'low'] : ['high', 'medium'];
     }
 
     async function callGeminiWithFallback({ systemPrompt, userPrompt, task }) {
@@ -1879,7 +1880,7 @@ ATURAN PENULISAN SLIDE & CAPTION BERRETENSI TINGGI:
   * "highlightPhrase": Pilih 1 frasa kunci (3-6 kata) yang PERSIS ada di dalam "translation" untuk disorot warna emas. Frasa ini HARUS berasal dari bagian dalil yang menjadi dasar judul cover dan pesan utama (bukan dari pembuka cerita atau rantai perawi), karena aplikasi memastikan potongan dalil yang tampil memuat frasa ini.
   * "intisariAmal": 1 kalimat langkah amal nyata yang bisa langsung dilakukan pembaca.
 - Poin terakhir WAJIB menuntaskan pertanyaan/ketegangan pada judul Cover (tutup open-loop).
-- "recap": 3 butir rangkuman (maks 7 kata per butir). "coverAlternatives": 3 judul cover alternatif dengan formula berbeda (pertanyaan; kontras "bukan X, tetapi Y"; pengakuan "kita"), maks 9 kata. "extras": "firstComment" (1 kalimat + 5 hashtag PELENGKAP: hashtag ini WAJIB BERBEDA dari semua hashtag yang dipakai di kedua caption, tidak boleh mengulang satu pun, tetapi tetap relevan dengan isi konten, misalnya topik turunan, nama surah/perawi dalil, atau tema spesifik poin; caption memakai hashtag inti yang lebih umum), "altText" (1 kalimat deskripsi carousel; JANGAN menyebut nama platform media sosial apa pun seperti Instagram, TikTok, Facebook, Threads, Pinterest, LinkedIn, atau YouTube karena carousel dibagikan ke berbagai platform, cukup tulis "Carousel Islami tentang ..."), "ctaVariants" (3 ajakan singkat, salah satunya mengajak tag sahabat).
+- "recap": 3 butir rangkuman (maks 7 kata per butir). "coverAlternatives": 3 judul cover alternatif dengan formula berbeda (pertanyaan; kontras "bukan X, tetapi Y"; pengakuan "kita"), maks 9 kata. "extras": "firstComment" (1 kalimat + 5 hashtag PELENGKAP: hashtag ini WAJIB BERBEDA dari semua hashtag yang dipakai di kedua caption, tidak boleh mengulang satu pun, tetapi tetap relevan dengan isi konten, misalnya topik turunan, nama surah/perawi dalil, atau tema spesifik poin; caption memakai hashtag inti yang lebih umum), "ctaVariants" (3 ajakan singkat, salah satunya mengajak tag sahabat).
 - Slide Penutup:
   * "commentPrompt": 1 pertanyaan hangat dan personal yang mengundang pembaca berbagi pengalaman di kolom komentar (tanpa label internal apa pun). Pertanyaan yang sama juga dimuat di caption.
 - Captions (Jangan membocorkan seluruh isi slide agar pembaca tetap menggeser carousel):
@@ -1928,7 +1929,7 @@ Format JSON wajib:
   },
   "coverAlternatives": [{"title":"...","highlightKeyword":"..."},{"title":"...","highlightKeyword":"..."},{"title":"...","highlightKeyword":"..."}],
   "recap": ["...","...","..."],
-  "extras": {"firstComment":"1 kalimat + 5 hashtag pelengkap yang tidak ada di caption","altText":"1 kalimat deskripsi tanpa menyebut nama platform","ctaVariants":["...","...","..."]},
+  "extras": {"firstComment":"1 kalimat + 5 hashtag pelengkap yang tidak ada di caption","ctaVariants":["...","...","..."]},
   "closing": {
     "headline": "Simpan & bagikan",
     "subheadline": "ke yang sedang butuh",
@@ -2066,6 +2067,7 @@ Format JSON wajib:
         updateCaptionTextarea();
         showToast(`Carousel 4:5 & Caption berhasil diracik oleh ${aiLabel()}!${ftMode.v && ftMode.v !== 'penuh' ? (ftMode.v === 'terjemah' ? ' Teks Arab hadis lengkap tidak dimuat di caption agar muat batas TikTok.' : ' Teks lengkap hadis dipersingkat agar muat batas TikTok.') : ''}`, 'success');
         if (window.autoSaveDraft) window.autoSaveDraft();
+        if (window.aiAltTexts) window.aiAltTexts({ auto: true });
       } catch (err) {
         showToast(aiError(err), 'error');
       } finally {
@@ -4928,15 +4930,114 @@ function getTemplateInstruction() { const v = document.getElementById('selectSto
     };
   const bx = 'w-full rounded-xl bg-[#F7F3EB] border border-[#D4CCB8] p-2.5 text-xs text-[#163020]';
   const btn = 'px-3 py-1.5 rounded-lg bg-[#EFE9DC] hover:bg-[#E4DAC4] text-[#163020] text-xs font-bold border border-[#D4CCB8]';
+  // ===== Alt text per slide (siap salin), ditampilkan di bagian Caption Siap Posting =====
+  const ALT_MAX = 300;
+  const altClean = t => String(t || '').replace(/\s+/g, ' ').trim();
+  function altCut(t, max) { // potong di akhir kalimat, atau di batas kata dengan "…"
+    t = altClean(t); if (t.length <= max) return t;
+    const head = t.slice(0, max);
+    const dot = Math.max(head.lastIndexOf('. '), head.lastIndexOf('! '), head.lastIndexOf('? '));
+    if (dot > max * 0.6) return head.slice(0, dot + 1);
+    const sp = head.lastIndexOf(' ');
+    return (sp > max * 0.6 ? head.slice(0, sp) : head.slice(0, max - 1)).replace(/[\s,.;:–-]+$/, '') + '…';
+  }
+  function altFit(prefix, body, max) {
+    prefix = altClean(prefix); body = altClean(body);
+    const full = body ? prefix + ' ' + body : prefix;
+    if (full.length <= max) return full;
+    return prefix + ' ' + altCut(body, max - prefix.length - 1);
+  }
+  function altFor(s, d) { // cadangan otomatis (tanpa AI) dari teks slide
+    const ref = altClean(s.sourceRef);
+    switch (s.kind) {
+      case 'cover': return altFit('Sampul:', s.title + (s.subHook ? '. ' + s.subHook : ''), ALT_MAX);
+      case 'point': return altFit('Poin ' + (s.pointIndex + 1) + ':', [s.title, s.body, s.microExplanation].filter(Boolean).join('. '), ALT_MAX);
+      case 'doa': {
+        const tr = altClean(s.translation), la = altClean(s.latinText), ar = altClean(s.arabicText);
+        return altFit(altClean(s.label) + ':', tr || la || (ar ? 'teks Arab doa ' + altClean(s.by) : ''), ALT_MAX);
+      }
+      case 'dalil':
+        if (s.part === 'arab') return altFit('Teks Arab dalil' + (ref ? ', ' + ref : '') + '.', 'Artinya: ' + altClean(s.translation), ALT_MAX);
+        return altFit((s.part === 'terjemah' ? 'Arti dalil' : 'Dalil') + (ref ? ' ' + ref : '') + ':', s.translation, ALT_MAX);
+      case 'recap': return altFit('Rangkuman:', ((d.recap || []).filter(Boolean)).join('; '), ALT_MAX);
+      case 'closing': return altFit('Penutup:', s.headline + (s.subheadline ? '. ' + s.subheadline : ''), ALT_MAX);
+      default: return altFit(altClean(s.label) + ':', s.title || '', ALT_MAX);
+    }
+  }
+  const altSig = slides => slides.map(s => s.kind + ':' + (s.label || '')).join('|');
+  let altBusy = false, altGen = 0;
+  function altRows() { // pakai teks tersimpan (AI/sunting manual) bila struktur slide sama; jika tidak, teks otomatis
+    const slides = buildSlideDescriptorList(), d = appState.carouselData, sig = altSig(slides), st = d.altAI;
+    if (st && st.sig === sig && Array.isArray(st.items) && st.items.length === slides.length) return { slides, sig, items: st.items.slice(), mode: st.mode || 'manual' };
+    return { slides, sig, items: slides.map(x => altFor(x, d)), mode: 'auto' };
+  }
+  function altCount(ta) {
+    const box = $('altTextPerSlide'), c = box && box.querySelector('[data-altcount="' + ta.dataset.alttext + '"]'); if (!c) return;
+    c.textContent = ta.value.length + '/' + ALT_MAX; c.style.color = ta.value.length > ALT_MAX ? '#B45309' : '';
+  }
+  function altTexts() {
+    const box = $('altTextPerSlide'); if (!box) return;
+    let r; try { r = altRows(); } catch (e) { return; }
+    const status = altBusy ? '⏳ AI sedang menyusun alt text…' : r.mode === 'ai' ? '✨ Disusun AI dari isi slide' : r.mode === 'manual' ? '✏️ Sudah Anda sunting' : 'Otomatis dari teks slide';
+    box.innerHTML = '<div class="flex items-center justify-between gap-2 mb-1"><div class="text-xs font-bold text-[#163020]">🖼️ Alt text per slide (siap salin)</div>'
+      + '<button type="button" data-altai="1" class="' + btn + ' shrink-0"' + (altBusy ? ' disabled' : '') + '>✨ Buat dengan AI</button></div>'
+      + '<p class="text-[11px] text-[#66786C] mb-1">' + status + '</p>'
+      + '<p class="text-[11px] text-[#66786C] mb-2.5">Di Instagram: tap foto ▸ Edit ▸ Tambahkan teks alternatif, lalu tempel sesuai urutan slide. Maks ' + ALT_MAX + ' karakter per slide; jika Instagram memotongnya, pendekkan manual. Teks slide berubah? Tekan “Buat dengan AI” lagi.</p>'
+      + r.slides.map((x, i) => '<div class="mb-2.5"><div class="flex items-center justify-between gap-2 mb-1"><span class="text-[11px] font-bold text-[#163020]">' + (i + 1) + '. ' + esc(x.label) + '</span><span class="text-[10px] text-[#66786C]" data-altcount="' + i + '"></span></div>'
+        + '<div class="flex gap-1.5 items-start"><textarea rows="3" data-alttext="' + i + '" class="' + bx + ' flex-1">' + esc(r.items[i]) + '</textarea><button type="button" data-altcopy="' + i + '" class="' + btn + ' shrink-0">📋 Salin</button></div></div>').join('');
+    box.querySelectorAll('[data-alttext]').forEach(altCount);
+  }
+  const ALT_SYS = 'Anda penulis alt text aksesibilitas untuk carousel Islami berbahasa Indonesia. Untuk SETIAP slide tulis SATU alt text yang menjelaskan apa yang disampaikan slide itu bagi orang yang tidak dapat melihatnya: isi pesan, makna, dan inti penjelasannya (bukan deskripsi visual seperti warna, font, atau tata letak).\n'
+    + 'Aturan:\n'
+    + '- Maksimal ' + ALT_MAX + ' karakter per alt text (spasi dihitung). Manfaatkan ruangnya: bila isi slide cukup kaya targetkan 230-290 karakter, tetapi jangan mengarang atau mengulang hanya untuk mengisi ruang; slide yang isinya singkat boleh lebih pendek.\n'
+    + '- Bersandar HANYA pada teks slide yang diberikan. Dilarang menambah hukum, fatwa, hukuman, pahala/ganjaran, angka, kisah, atau fakta baru, dan dilarang mengubah makna dalil.\n'
+    + '- Awali dengan penanda peran slide lalu titik dua (Sampul, Poin 1, Poin 2, Doa, Dalil, Rangkuman, Penutup), lalu kalimat utuh yang menjelaskan isinya. Sebut sumber dalil bila ada. Slide Dalil bagian "arab" berisi teks Arab: nyatakan itu teks Arab dalil beserta sumbernya dan jelaskan maknanya dari terjemahan yang diberikan.\n'
+    + '- Jangan menyebut nama platform media sosial. Tanpa emoji, tanpa hashtag, tanpa tanda kutip pembuka berlebihan.\n'
+    + '- Keluarkan JSON SAJA tanpa teks lain: {"alts":["...","..."]} dengan jumlah elemen SAMA dengan jumlah slide dan urutan sama.';
+  function altPayload(slides, d) {
+    const pick = o => { const r = {}; Object.keys(o).forEach(k => { const v = o[k]; if (v !== '' && v != null && !(Array.isArray(v) && !v.length)) r[k] = v; }); return r; };
+    return slides.map((x, i) => {
+      const base = { no: i + 1, peran: x.label, jenis: x.kind };
+      if (x.kind === 'cover') return pick({ ...base, judul: x.title, subhook: x.subHook });
+      if (x.kind === 'point') return pick({ ...base, judul: x.title, isi: x.body, penjelasan: x.microExplanation });
+      if (x.kind === 'doa') return pick({ ...base, oleh: x.by, ada_teks_arab: !!x.arabicText, latin: x.latinText, arti: x.translation });
+      if (x.kind === 'dalil') return pick({ ...base, bagian: x.part || 'penuh', sumber: x.sourceRef, tipe: x.dalilType, arti: x.translation, intisari_amal: x.intisariAmal, catatan_makna: x.catatanMakna });
+      if (x.kind === 'recap') return pick({ ...base, butir: (d.recap || []).filter(Boolean), pertanyaan_komentar: x.commentPrompt });
+      if (x.kind === 'closing') return pick({ ...base, judul: x.headline, sub: x.subheadline, pertanyaan_komentar: x.commentPrompt });
+      return pick({ ...base, judul: x.title });
+    });
+  }
+  window.aiAltTexts = async function (opts) {
+    opts = opts || {};
+    const d = appState.carouselData;
+    let slides; try { slides = buildSlideDescriptorList(); } catch (e) { return; }
+    if (opts.auto) d.altAI = null; // carousel baru: buang alt text carousel sebelumnya
+    const gen = ++altGen; altBusy = true; altTexts();
+    try {
+      const userPrompt = 'Topik carousel: ' + altClean(d.cover && d.cover.title) + '\nKategori: ' + altClean(d.category) + '\nJumlah slide: ' + slides.length + '\n\nDaftar slide (JSON):\n' + JSON.stringify(altPayload(slides, d));
+      const res = await callGeminiWithFallback({ task: 'Menyusun alt text per slide', systemPrompt: ALT_SYS, userPrompt });
+      if (gen !== altGen) return;
+      const arr = Array.isArray(res) ? res : (res && res.alts);
+      if (!Array.isArray(arr) || !arr.length) throw new Error('Format alt text dari AI tidak lengkap.');
+      const items = slides.map((x, i) => { const t = altCut(arr[i], ALT_MAX); return t || altFor(x, d); });
+      d.altAI = { sig: altSig(slides), items, mode: 'ai' };
+      if (window.saveDraftNow) window.saveDraftNow();
+      showToast('✨ Alt text per slide selesai disusun AI', 'success');
+    } catch (err) {
+      if (gen !== altGen) return;
+      showToast('Alt text AI gagal: ' + ((typeof aiError === 'function') ? aiError(err) : (err && err.message) || 'error') + ' Memakai teks otomatis.', 'warning');
+    } finally {
+      if (gen === altGen) { altBusy = false; altTexts(); }
+    }
+  };
+  window.altPackText = () => { const list = [...document.querySelectorAll('#altTextPerSlide [data-alttext]')].map((ta, i) => (i + 1) + '. ' + ta.value.trim()).filter(x => x.length > 3); return list.length ? 'ALT TEXT PER SLIDE:\n' + list.join('\n') : ''; };
   function hookPreview() { const t = $('captionOutputTextarea').value, el = $('captionHookPreview'); if (!el) return; const h = t.slice(0, 110); el.innerHTML = '<b>Pratinjau sebelum "selengkapnya":</b> ' + esc(h) + (t.length > 110 ? '… <span class="text-[#8A6F2E] font-bold">selengkapnya</span>' : '') + ' <span class="opacity-70">(' + Math.min(t.length, 110) + '/110 karakter hook)</span>'; }
   function density() { const el = $('slideDensityNote'); if (!el) return; const s = buildSlideDescriptorList()[appState.currentSlideIndex]; if (!s) return; const n = []; if (s.kind === 'point') { if (wc(s.body) > 18) n.push('Isi ' + wc(s.body) + ' kata (ideal ≤16)'); if (appState.toggles.microExplanation && wc(s.microExplanation) > 12) n.push('Refleksi ' + wc(s.microExplanation) + ' kata (ideal ≤10)'); if (wc(s.title) > 6) n.push('Judul ' + wc(s.title) + ' kata (ideal ≤6)'); } if (s.kind === 'dalil' && s.part !== 'arab' && wc(s.translation) > 70) n.push('Dalil ' + wc(s.translation) + ' kata: ringkas ke potongan inti'); if (s.kind === 'cover' && wc(s.title) > 9) n.push('Judul cover > 9 kata'); if (slideFitScale[appState.currentSlideIndex] < 0.999) n.unshift('Teks terlalu panjang, isi diperkecil ke ' + Math.round(slideFitScale[appState.currentSlideIndex] * 100) + '% agar tidak bertumpuk'); el.textContent = n.length ? '⚠️ ' + n.join(' • ') : '✅ Kepadatan teks aman'; }
   function tools() {
     const d = appState.carouselData, ex = d.extras || {}, box = $('retentionTools'); if (!box) return;
     box.innerHTML = '<h2 class="font-playfair text-base font-bold text-[#163020] mb-3">🎯 Alat Retensi &amp; Caption Tambahan</h2>'
       + '<div class="text-xs font-bold text-[#163020] mb-1.5">3 alternatif judul cover (klik untuk pakai):</div><div class="flex flex-col gap-1.5 mb-3">' + ((d.coverAlternatives || []).map((a, i) => '<button type="button" data-alt="' + i + '" class="text-left ' + btn + '">' + esc(a.title) + '</button>').join('') || '<span class="text-[11px] text-[#66786C]">Muncul setelah generate dengan AI.</span>') + '</div>'
-      + '<div class="text-xs font-bold text-[#163020] mb-1.5">Rangkuman (slide sebelum penutup, 1 butir per baris, maks 3):</div><textarea id="recapEditor" rows="3" class="' + bx + ' mb-3">' + esc((d.recap || []).join('\n')) + '</textarea>'
       + '<div class="text-xs font-bold text-[#163020] mb-1.5">Komentar pertama (hashtag):</div><textarea id="exFirst" rows="2" class="' + bx + '">' + esc(ex.firstComment) + '</textarea><button type="button" data-copy="exFirst" class="' + btn + ' mt-1.5 mb-3">📋 Salin</button>'
-      + '<div class="text-xs font-bold text-[#163020] mb-1.5">Alt text (aksesibilitas &amp; SEO):</div><textarea id="exAlt" rows="2" class="' + bx + '">' + esc(ex.altText) + '</textarea><button type="button" data-copy="exAlt" class="' + btn + ' mt-1.5 mb-3">📋 Salin</button>'
       + '<div class="text-xs font-bold text-[#163020] mb-1.5">Variasi ajakan (klik untuk tambah ke caption):</div><div class="flex flex-col gap-1.5">' + ((ex.ctaVariants || []).map((c, i) => '<button type="button" data-cta="' + i + '" class="text-left ' + btn + '">' + esc(c) + '</button>').join('') || '<span class="text-[11px] text-[#66786C]">Muncul setelah generate dengan AI.</span>') + '</div>'
       + '<div class="text-xs font-bold text-[#163020] mt-3 mb-1.5">Pertanyaan komentar (tampil di slide Rangkuman):</div><div class="text-xs text-[#163020] bg-[#F7F3EB] border border-[#DED6C6] rounded-xl p-2.5 mb-1.5">' + esc(d.closing && d.closing.commentPrompt) + '</div><button type="button" id="addCommentQ" class="' + btn + '">➕ Tambahkan ke caption</button>';
   }
@@ -4950,7 +5051,7 @@ function getTemplateInstruction() { const v = document.getElementById('selectSto
     try { if (window.syncAutoDraft) window.syncAutoDraft(); } catch (e) {}
   }
   window.saveDraftNow = saveDraftNow;
-  const _r = refreshAllCanvasAndEditors; refreshAllCanvasAndEditors = function () { _r.apply(this, arguments); density(); saveDraftNow(); };
+  const _r = refreshAllCanvasAndEditors; refreshAllCanvasAndEditors = function () { _r.apply(this, arguments); density(); altTexts(); saveDraftNow(); };
   const _u = updateCaptionTextarea; updateCaptionTextarea = function () { _u.apply(this, arguments); hookPreview(); tools(); };
   window.addEventListener('DOMContentLoaded', () => {
     const sel = 'mt-1 w-full rounded-xl border border-[#D4CCB8] bg-[#F7F3EB] p-2 text-xs font-semibold text-[#163020]';
@@ -4965,10 +5066,30 @@ function getTemplateInstruction() { const v = document.getElementById('selectSto
     $('downloadCurrentSlideBtn').parentElement.insertAdjacentHTML('beforebegin', '<p class="mt-4 text-[11px] text-[#5B4A14] bg-[#FFF8E6] border border-[#E3D3A0] rounded-xl px-3 py-2">💡 Pengingat: cek ulang teks Arab &amp; nomor hadits di <a href="https://quran.com" target="_blank" rel="noopener" class="underline">Quran.com</a> / <a href="https://sunnah.com" target="_blank" rel="noopener" class="underline">Sunnah.com</a> sebelum diposting.</p>');
     $('captionOutputTextarea').insertAdjacentHTML('afterend', '<div id="captionHookPreview" class="mt-2 p-2.5 rounded-xl bg-[#EFE9DC] text-[11px] text-[#163020] leading-relaxed"></div>');
     $('captionOutputTextarea').addEventListener('input', hookPreview);
+    const altBox = $('altTextPerSlide');
+    if (altBox) {
+      altBox.addEventListener('click', e => {
+        if (e.target.closest('[data-altai]')) { window.aiAltTexts(); return; }
+        const b = e.target.closest('[data-altcopy]'); if (!b) return;
+        const ta = altBox.querySelector('[data-alttext="' + b.dataset.altcopy + '"]'); if (ta) cp(ta.value);
+      });
+      let _as;
+      altBox.addEventListener('input', e => {
+        const ta = e.target; if (!ta.dataset || ta.dataset.alttext === undefined) return;
+        altCount(ta);
+        let r; try { r = altRows(); } catch (err) { return; }
+        const d = appState.carouselData;
+        d.altAI = { sig: r.sig, items: [...altBox.querySelectorAll('[data-alttext]')].map(t => t.value), mode: (d.altAI && d.altAI.mode === 'ai') ? 'ai' : 'manual' };
+        clearTimeout(_as); _as = setTimeout(() => { if (window.saveDraftNow) window.saveDraftNow(); }, 400);
+      });
+      let _at; const liveEd = $('liveEditorFields');
+      if (liveEd) liveEd.addEventListener('input', () => { clearTimeout(_at); _at = setTimeout(altTexts, 500); });
+      altTexts();
+    }
     const sec = document.createElement('section'); sec.id = 'retentionTools'; sec.className = 'bg-[#FCFBF7] rounded-3xl border border-[#DFD8C8] shadow-sm p-5';
     $('captionOutputTextarea').closest('section').insertAdjacentElement('afterend', sec);
     sec.addEventListener('click', e => { const t = e.target.closest('button'); if (!t) return; const d = appState.carouselData; if (t.dataset.alt) { const a = d.coverAlternatives[+t.dataset.alt]; d.cover.title = a.title; d.cover.highlightKeyword = a.highlightKeyword || ''; appState.currentSlideIndex = 0; refreshAllCanvasAndEditors(); showToast('Judul cover diganti', 'success'); } else if (t.dataset.cta) { const ta = $('captionOutputTextarea'); ta.value = ta.value.trim() + '\n\n' + d.extras.ctaVariants[+t.dataset.cta]; d.captions[appState.activeCaptionTab] = ta.value; hookPreview(); } else if (t.dataset.copy) cp($(t.dataset.copy).value); else if (t.id === 'addCommentQ') { const q = String((d.closing && d.closing.commentPrompt) || '').trim(); if (!q) return; const ta = $('captionOutputTextarea'); const parts = ta.value.trim().split('\n\n'); if (ta.value.includes(q)) { showToast('Pertanyaan sudah ada di caption', 'info'); return; } if (parts.length > 1 && /^#/.test(parts[parts.length - 1].trim())) parts.splice(parts.length - 1, 0, q); else parts.push(q); ta.value = parts.join('\n\n'); d.captions[appState.activeCaptionTab] = ta.value; hookPreview(); showToast('Pertanyaan ditambahkan ke caption', 'success'); } });
-    sec.addEventListener('input', e => { if (e.target.id === 'recapEditor') { appState.carouselData.recap = e.target.value.split('\n').map(x => x.trim()).filter(Boolean).slice(0, 3); refreshAllCanvasAndEditors(); } else if (e.target.id === 'exFirst') appState.carouselData.extras.firstComment = e.target.value; else if (e.target.id === 'exAlt') appState.carouselData.extras.altText = e.target.value; });
+    sec.addEventListener('input', e => { if (e.target.id === 'exFirst') appState.carouselData.extras.firstComment = e.target.value; });
     const d = appState.carouselData;
     if (!d.recap) d.recap = ['Hati tenang karena mengingat Allah', 'Ikhtiar dulu, tawakal kemudian', 'Mulai 3 menit dzikir setelah fardhu'];
     if (!d.coverAlternatives) d.coverAlternatives = [{ title: 'Kenapa Hati Tetap Kosong Padahal Semua Sudah Ada?', highlightKeyword: 'Kosong' }, { title: 'Bukan Kurang Harta, Tetapi Kurang Dekat dengan-Nya', highlightKeyword: 'Dekat' }, { title: 'Kita Sibuk Mengisi Dunia, Lupa Menenangkan Jiwa', highlightKeyword: 'Menenangkan' }];
@@ -5022,7 +5143,7 @@ try {(function () {
       refreshAllCanvasAndEditors();
     }).catch(() => {});
   });
-  const packText = () => { const ex = appState.carouselData.extras || {}; return [$('captionOutputTextarea').value.trim(), quranNote(), ex.firstComment ? 'KOMENTAR PERTAMA:\n' + ex.firstComment : '', ex.altText ? 'ALT TEXT:\n' + ex.altText : ''].filter(Boolean).join('\n\n'); };
+  const packText = () => { const ex = appState.carouselData.extras || {}; return [$('captionOutputTextarea').value.trim(), quranNote(), ex.firstComment ? 'KOMENTAR PERTAMA:\n' + ex.firstComment : '', (window.altPackText ? window.altPackText() : '')].filter(Boolean).join('\n\n'); };
   async function shareAll() {
     const slides = buildSlideDescriptorList(), c = document.createElement('canvas'); c.width = 1080; c.height = 1350; const files = [];
     for (let i = 0; i < slides.length; i++) { renderSlideToCanvas(c, i); const blob = await new Promise(r => c.toBlob(r, 'image/png')); files.push(new File([blob], String(i + 1).padStart(2, '0') + '-' + slug(slides[i]) + '.png', { type: 'image/png' })); }
